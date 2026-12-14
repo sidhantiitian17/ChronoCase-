@@ -59,7 +59,7 @@ python3 archive.py --query archive.parquet --group-by agency,status
 CI configuration in [`.github/workflows/test.yml`](./.github/workflows/test.yml) runs `npm test` and `npm run test:browser` on push and pull requests.
 
 > [!NOTE]
-> **Local verification.** A clean installation passed 68 Node checks including five Chromium journeys, three additional refund history tests (node --test history.test.mjs), and nine Python archive tests. This evidence covers synthetic workflows only. Independent production security review, live integrations, and performance targets remain outstanding.
+> **Local verification.** A clean installation passed 69 Node checks including five Chromium journeys, three additional refund history tests (node --test history.test.mjs), and nine Python archive tests. This evidence covers synthetic workflows only. Independent production security review, live integrations, and performance targets remain outstanding.
 
 ---
 
