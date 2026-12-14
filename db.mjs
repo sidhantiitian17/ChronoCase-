@@ -4,6 +4,8 @@ import { hashToken, generateRandomToken } from './http-utils.mjs';
 import { ROLES, countScopedContacts, escapeCsvCell } from './policy.mjs';
 
 const MS_PER_DAY = 86_400_000;
+const ACTIVE_TICKET_LIMIT = 60;
+const RECENT_EXECUTED_REFUND_LIMIT = 20;
 
 export function openDatabase(dbPath = './chronocase.sqlite') {
   const db = new DatabaseSync(dbPath);
@@ -322,6 +324,76 @@ function hydrateTickets(db, ticketRows, user) {
   }));
 }
 
+/**
+ * Merge ticket rows into selectedMap without overwriting existing entries,
+ * optionally recording each ticket's booking reference for prior lookup.
+ */
+function addSelectedTickets(selectedMap, tbohSet, rows) {
+  for (const row of rows) {
+    if (!selectedMap.has(row.id)) {
+      selectedMap.set(row.id, row);
+    }
+    if (tbohSet) {
+      tbohSet.add(row.tboh);
+    }
+  }
+}
+
+/**
+ * Select active tickets, recent resolved tickets with executed refunds,
+ * and closed/resolved booking priors scoped to the user's role/agency.
+ */
+function selectVisibleTicketRows(db, user, isRequester) {
+  const agencyParams = isRequester ? [user.agency] : [];
+  const agencyClause = isRequester ? 'agency = ? AND ' : '';
+  const aliasedAgencyClause = isRequester ? 't.agency = ? AND ' : '';
+
+  const activeRows = db
+    .prepare(
+      `SELECT * FROM tickets
+       WHERE ${agencyClause}status NOT IN ('CLOSED', 'RESOLVED')
+       ORDER BY is_demo DESC, score DESC, updated_at DESC, id DESC
+       LIMIT ?`
+    )
+    .all(...agencyParams, ACTIVE_TICKET_LIMIT);
+
+  // Keep recently executed resolved refunds visible (and include their booking priors)
+  // even when no active ticket remains on the same booking.
+  const executedRefundRows = db
+    .prepare(
+      `SELECT t.* FROM tickets t
+       WHERE ${aliasedAgencyClause}t.status = 'RESOLVED'
+         AND EXISTS (
+           SELECT 1 FROM refunds r
+           WHERE r.ticket_id = t.id AND r.status = 'EXECUTED'
+         )
+       ORDER BY t.updated_at DESC, t.id DESC
+       LIMIT ?`
+    )
+    .all(...agencyParams, RECENT_EXECUTED_REFUND_LIMIT);
+
+  const selectedMap = new Map();
+  const tbohSet = new Set();
+  addSelectedTickets(selectedMap, tbohSet, activeRows);
+  addSelectedTickets(selectedMap, tbohSet, executedRefundRows);
+
+  if (tbohSet.size > 0) {
+    const tbohs = Array.from(tbohSet);
+    const tPlaceholders = tbohs.map(() => '?').join(',');
+    const priorRows = db
+      .prepare(
+        `SELECT * FROM tickets
+         WHERE ${agencyClause}tboh IN (${tPlaceholders}) AND status IN ('CLOSED', 'RESOLVED')`
+      )
+      .all(...agencyParams, ...tbohs);
+    addSelectedTickets(selectedMap, null, priorRows);
+  }
+
+  return Array.from(selectedMap.values()).sort(
+    (a, b) => b.score - a.score || b.updated_at - a.updated_at || b.id - a.id
+  );
+}
+
 export function getStateForUser(db, user, nowMs = Date.now()) {
   const isRequester = user.role === ROLES.REQUESTER;
   const agencyFilter = isRequester ? 'WHERE agency = ?' : '';
@@ -386,41 +458,7 @@ export function getStateForUser(db, user, nowMs = Date.now()) {
     ids: idsByTheme.get(row.theme) || [],
   }));
 
-  const activeSql = isRequester
-    ? `SELECT * FROM tickets
-       WHERE agency = ? AND status NOT IN ('CLOSED', 'RESOLVED')
-       ORDER BY is_demo DESC, score DESC, updated_at DESC, id DESC
-       LIMIT 60`
-    : `SELECT * FROM tickets
-       WHERE status NOT IN ('CLOSED', 'RESOLVED')
-       ORDER BY is_demo DESC, score DESC, updated_at DESC, id DESC
-       LIMIT 60`;
-  const activeRows = db.prepare(activeSql).all(...agencyParams);
-
-  const selectedMap = new Map();
-  const tbohSet = new Set();
-  for (const row of activeRows) {
-    selectedMap.set(row.id, row);
-    tbohSet.add(row.tboh);
-  }
-
-  if (tbohSet.size > 0) {
-    const tbohs = Array.from(tbohSet);
-    const tPlaceholders = tbohs.map(() => '?').join(',');
-    const priorSql = isRequester
-      ? `SELECT * FROM tickets WHERE agency = ? AND tboh IN (${tPlaceholders}) AND status IN ('CLOSED', 'RESOLVED')`
-      : `SELECT * FROM tickets WHERE tboh IN (${tPlaceholders}) AND status IN ('CLOSED', 'RESOLVED')`;
-    const priorRows = db.prepare(priorSql).all(...(isRequester ? [user.agency, ...tbohs] : tbohs));
-    for (const p of priorRows) {
-      if (!selectedMap.has(p.id)) {
-        selectedMap.set(p.id, p);
-      }
-    }
-  }
-
-  const combinedRows = Array.from(selectedMap.values()).sort(
-    (a, b) => b.score - a.score || b.updated_at - a.updated_at || b.id - a.id
-  );
+  const combinedRows = selectVisibleTicketRows(db, user, isRequester);
 
   return {
     user: user.user,
