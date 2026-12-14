@@ -1,0 +1,12 @@
+node_modules/
+.env*
+!.env.example
+*.db*
+*.sqlite*
+*.parquet
+*.csv
+*.log
+coverage/
+.playwright-mcp/
+*.pem
+*.key
