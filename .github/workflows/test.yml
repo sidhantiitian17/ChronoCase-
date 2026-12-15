@@ -63,3 +63,55 @@ jobs:
 
       - name: Run browser regression journeys
         run: npm run test:browser
+
+  archive-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install duckdb==2.0.1
+      - run: python -m unittest test_archive
+
+  deliver:
+    needs: [node-tests, browser-tests, archive-tests]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Package and smoke-test private demo
+        run: |
+          set -euo pipefail
+          git archive --format=tar.gz -o chronocase.tar.gz HEAD -- '*.mjs' public package.json package-lock.json README.md DEMO.md archive.py test_archive.py
+          sha256sum chronocase.tar.gz > SHA256SUMS
+          mkdir demo
+          tar xzf chronocase.tar.gz -C demo
+          cd demo
+          HOST=127.0.0.1 PORT=3100 node server.mjs &
+          pid=$!
+          trap 'kill "$pid"' EXIT
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 2 http://127.0.0.1:3100/ -o index.html
+          cmp index.html public/index.html
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/api/state)" = 401
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chronocase-${{ github.sha }}
+          path: |
+            chronocase.tar.gz
+            SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
