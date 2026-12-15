@@ -26,7 +26,7 @@ On first boot, `api` pushes the Prisma schema to `db` and seeds the demo organiz
 - API readiness / health: http://127.0.0.1:4000/api/ready and http://127.0.0.1:4000/api/health
 - Engines / embedder status: http://127.0.0.1:4000/api/engines/health
 
-Ports `3000` and `4000` are published on `127.0.0.1` only; the database is reachable only inside the compose network. `web` runs with `network_mode: "service:api"` so Next.js's loopback API rewrite (`CHRONOCASE_API_ORIGIN=http://127.0.0.1:4000`) reaches `api` directly.
+Ports `3000`, `4000` and the database's `5432` are published on `127.0.0.1` only. `web` runs with `network_mode: "service:api"` so Next.js's loopback API rewrite (`CHRONOCASE_API_ORIGIN=http://127.0.0.1:4000`) reaches `api` directly.
 
 ## Demo accounts
 
@@ -47,7 +47,8 @@ docker compose down -v
 
 ## Troubleshooting
 
-- **Port already in use (`3000` or `4000`):** stop the local dev server using it, or change the host side of the two port mappings on `api` in `docker-compose.yml`.
+- **Port already in use:** for `5432` (a local PostgreSQL), set `DB_PORT=5433` in `.env`; for `3000` or `4000`, stop the
+  local dev server using it, or change the host side of the two port mappings on `api` in `docker-compose.yml`.
 - **`JWT_SECRET` missing or rejected:** Compose fails immediately with `set JWT_SECRET in .env` if `JWT_SECRET` is unset or empty, and the API requires at least 32 characters. Generate one with `openssl rand -hex 32` and add it to `.env`.
 - **Stopping:** `docker compose down` stops everything and keeps the data; the API finishes in-flight
   requests and exits cleanly on SIGTERM.

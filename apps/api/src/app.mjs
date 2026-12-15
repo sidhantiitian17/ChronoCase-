@@ -69,6 +69,7 @@ const liveReason = route => route === '/api/tickets' ? 'created' : route.startsW
 export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://localhost:3000', logger = false,
   loginLimit = { perIp: 60, perEmail: 20, windowMs: 60_000 }, hsts = false, trustProxy = false }) {
   if (!jwtSecret || jwtSecret.length < 32) throw new Error('JWT_SECRET is required (at least 32 characters; try: openssl rand -hex 32)');
+  if (/^<|generate|change.?me|placeholder/i.test(jwtSecret)) throw new Error('JWT_SECRET still holds the .env.example placeholder; set a real value (openssl rand -hex 32)');
   const app = Fastify({
     logger,
     trustProxy,

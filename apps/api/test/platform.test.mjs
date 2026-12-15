@@ -164,3 +164,11 @@ test('live stream: writes reach the right viewers only, and the demo clock sends
     await Promise.all([agent.close(), lon.close(), dxb.close()]);
   }
 });
+
+test('the server refuses a missing, short or placeholder signing key', async () => {
+  const prisma = new PrismaClient();
+  for (const jwtSecret of [undefined, 'short', '<generate: openssl rand -hex 32>', 'please-change-me-please-change-me-123']) {
+    await assert.rejects(buildApp({ prisma, clock: makeClock(FIXTURE.now), jwtSecret }), /JWT_SECRET/);
+  }
+  await prisma.$disconnect();
+});
