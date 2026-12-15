@@ -1,6 +1,6 @@
 'use client';
 import { useState, useRef } from 'react';
-import { FIXTURE, INTENTS, PRIORITIES, QUEUES, can, canTransition } from '@chronocase/shared';
+import { FIXTURE, INTENTS, PRIORITIES, QUEUES, GENERIC_TARGETS, can, canTransition } from '@chronocase/shared';
 import { apiClient } from '../api-client.mjs';
 import Insights from './insights.jsx';
 
@@ -8,6 +8,7 @@ function viewFor(role) {
   return role === 'REQUESTER' ? 'mine' : role === 'ESCALATION_MANAGER' ? 'escalations' : 'all';
 }
 const PAGE_SIZE = 60;
+const emails = value => String(value ?? '').split(',').map(email => email.trim()).filter(Boolean);
 const EMPTY_FILTERS = { view: '', queue: '', intent: '', bookingRef: '' };
 function display(value) { return value?.replaceAll('_', ' ') ?? '—'; }
 
@@ -110,6 +111,18 @@ export default function LiveWorkbench({ onFixture }) {
       setTargetAssignee(result.assignee?.id ?? '');
       setTargetIntent(result.intent.code);
       await refresh(session);
+    });
+  }
+
+  function submitDetail(event, mutation, { refreshQueue = false } = {}) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    run(async () => {
+      const result = await mutation(apiClient(session), fields);
+      setDetail(result);
+      form.reset();
+      if (refreshQueue) await refresh(session);
     });
   }
 
@@ -234,12 +247,51 @@ export default function LiveWorkbench({ onFixture }) {
           <h3>Timeline</h3>
           {detail.timeline.length ? <ul aria-live="polite">{detail.timeline.map(e => <li key={e.id}>{e.message}</li>)}</ul> : <p>No events yet.</p>}
           {detail.comments.length > 0 && <section><h3>Comments</h3><ul>{detail.comments.map(c => <li key={c.id}>{c.internal ? 'Internal: ' : ''}{c.body}</li>)}</ul></section>}
-          {detail.envelopes.length > 0 && <section className="envelopes"><h3>Side conversations</h3>
+          {can(role,'comment:public') && <form className="live-form" key={detail.id + '-comment'} onSubmit={event =>
+            submitDetail(event, (api, fields) => api.comment(detail.id, {
+              body: fields.get('body').trim(), internal: fields.get('visibility') === 'INTERNAL',
+            }))}>
+            <label>Comment<textarea name="body" required maxLength={5000}/></label>
+            {can(role,'comment:internal') && <label>Comment visibility<select name="visibility">
+              <option value="PUBLIC">Requester can see</option><option value="INTERNAL">Internal note</option>
+            </select></label>}
+            <button disabled={busy}>Save comment</button>
+          </form>}
+          {(detail.envelopes.length > 0 || can(role,'envelope:write')) && <section className="envelopes"><h3>Side conversations</h3>
             {detail.envelopes.map(e => <section key={e.id} className="envelope"><h4>{e.subject}</h4><p>{display(e.kind)}</p>
               <ul>{e.participants.map(p => <li key={p.role + p.email}>{p.role}: {p.email}{p.pinned ? ' (pinned)' : ''}</li>)}</ul>
               <ul>{e.messages.map(m => <li key={m.id}>{m.body}<small>Recipients: {m.deliveredTo.join(', ')}</small></li>)}</ul>
+              {can(role,'envelope:write') && <form className="live-form" onSubmit={event =>
+                submitDetail(event, (api, fields) => api.replyEnvelope(e.id, { body: fields.get('body').trim() }))}>
+                <label>Reply in {display(e.kind).toLowerCase()} thread<textarea name="body" required maxLength={5000}/></label>
+                <button disabled={busy}>Log reply</button>
+              </form>}
             </section>)}
+            {can(role,'envelope:write') && <details key={detail.id + '-conversation'}><summary>Open a side conversation</summary>
+              <p>Demo only. Replies are logged for the pinned recipients; no email is sent.</p>
+              <form className="live-form" onSubmit={event => submitDetail(event, (api, fields) => api.openEnvelope(detail.id, {
+                kind: fields.get('kind'), subject: fields.get('subject').trim(), to: emails(fields.get('to')),
+                cc: emails(fields.get('cc')), body: fields.get('body').trim(),
+              }))}>
+                <label>Recipient type<select name="kind"><option value="SUPPLIER">Supplier</option><option value="AGENCY">Agency</option></select></label>
+                <label>To (comma-separated)<input name="to" type="email" multiple required /></label>
+                <label>CC (comma-separated)<input name="cc" type="email" multiple /></label>
+                <label>Subject<input name="subject" required maxLength={200}/></label>
+                <label>First message<textarea name="body" required maxLength={5000}/></label>
+                <button disabled={busy}>Log conversation</button>
+              </form>
+            </details>}
           </section>}
+          {can(role,'ticket:status') && GENERIC_TARGETS.some(status => canTransition(detail.status,status)) &&
+            <form className="operations" key={detail.id + '-' + detail.status} onSubmit={event =>
+              submitDetail(event, (api, fields) => api.setStatus(detail.id, {
+                to: fields.get('status'), expectedVersion: detail.version,
+              }), { refreshQueue: true })}>
+              <label>Change status<select name="status">
+                {GENERIC_TARGETS.filter(status => canTransition(detail.status,status)).map(status =>
+                  <option key={status} value={status}>{display(status)}</option>)}
+              </select></label><button disabled={busy}>Save status</button>
+            </form>}
           {can(role,'ticket:assign') && <section className="operations" aria-label="Ownership">
             <h3>Ownership</h3>
             <label>Assignee <select value={targetAssignee} onChange={e => setTargetAssignee(e.target.value)} disabled={busy}>

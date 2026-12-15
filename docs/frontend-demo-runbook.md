@@ -15,7 +15,7 @@ A clean joint checkout of frontend `44f4282` and backend `ac33d78` ran against n
 | 5 · Insights | Lead opens this week's themes with representative source tickets. If showing trend or digest, verify values against the seeded dataset. | Live HTTP themes returned examples and the sampled example resolved to its own ticket. Verify any displayed trend/digest separately. |
 | 6 · Data access | Ticket/comments/links survive restart. Show an export or query beyond 3,000 without an arbitrary UI cap; count output records. Document scaling, near-realtime sync and retention. | Live HTTP export returned 55,011 synthetic rows. This is a test result, not a prescribed threshold or production benchmark. |
 
-**Roles and release checks:** verify requester, agent, Escalation Manager and lead views, server-side authorization independent of UI controls, input validation, and empty/loading/error states on main views. Smoke-test a clean checkout before recording. Keep demo auth loopback-only. Never send real email from the demo.
+**MVP 7 · Roles and release checks:** verify requester, agent, Escalation Manager and lead views, server-side authorization independent of UI controls, input validation, and empty/loading/error states on main views. Smoke-test a clean checkout before recording. Keep demo auth loopback-only. Never send real email from the demo.
 
 **Four assumptions for the final README:** passwordless synthetic demo login rather than real IdP; availability and regional calendars are simulated (declare any unimplemented calendar behavior); document the intent approach actually shipped, including manual override; single TBO organization with isolated agencies, not multi-tenant SaaS. Disclose AI tools by demonstrated contribution and do not claim benchmark performance or savings without measurement.
 
@@ -23,10 +23,10 @@ A clean joint checkout of frontend `44f4282` and backend `ac33d78` ran against n
 
 - **0:00–0:20 · Why booking context matters.** Open the queue. “The same booking can generate repeat contacts. ChronoCase keeps the history and travel deadline together.”
 - **0:20–1:15 · A, context and isolation.** Create the third DXB refund contact for TBOH-77419. Show cases 77417 and 77418, intent, and the timeline. As DXB requester, confirm the LON case and internal notes are not visible.
-- **1:15–1:55 · B, ownership.** If live and verified, show an urgent ticket routed by region, priority and availability, and the stored reason. Show reassignment/unassignment briefly. Otherwise name this cut instead of using mocked evidence.
-- **1:55–2:35 · C, transfer-safe conversation.** Open live ticket #90213 as Elena; transfer EU Ops to MEA Ops. In fixture mode, use #88301 instead. Show supplier TO/CC, transfer, then show the same recipient set and message snapshot. The agency thread is separate; no external mail is sent.
-- **2:35–3:20 · D, urgency.** Show the 180-minute slack fixture, escalate, switch to manager, claim, and reload. State whether persistence proven is browser-local or server-backed.
-- **3:20–4:00 · E and close.** If live and verified, open Insights, show example tickets and the counted export/query result. Otherwise state the cut and close on the actual demonstrated scope and the difference between booking context and isolated tickets.
+- **1:15–1:55 · B, ownership.** As DXB, submit an urgent date-change ticket. Switch to an agent, filter by its booking reference, and show the stored region/priority/availability reason and owner. Unassign, then reassign.
+- **1:55–2:35 · C, transfer-safe conversation.** Open live ticket #90213 as Elena; transfer EU Ops to MEA Ops. In fixture mode, use #88301 instead. Show supplier TO/CC, transfer, then log a synthetic reply and show the same recipient set and message snapshot. The agency thread is separate; no external mail is sent.
+- **2:35–3:20 · D, urgency.** Show the 180-minute slack fixture, escalate, switch to manager, claim, and reload. Show the claimed ticket after signing in again. This demonstrates a server-backed reread, not a full database restart.
+- **3:20–4:00 · E and close.** As Lead, open Insights, select an example and show the matching ticket. Export the CSV, quote the count from the recording run, and close on why booking context matters.
 
 **Fallback if live B/E aren’t ready:** record A/C/D only, expand each proof and state the excluded flows up front. If the recording uses the synthetic UI, identify it as a fixture walk-through, not a live backend demo. A recording is not a substitute for the required runnable app.
 

@@ -52,7 +52,21 @@ test('C through Next proxy, Fastify and Postgres: transfer keeps envelope snapsh
   assert.ok(moved.timeline.some(e=>e.type==='TRANSFERRED'));
   assert.deepEqual(moved.envelopes, before.envelopes);
   assert.deepEqual((await agent.detail(90213)).envelopes, before.envelopes);
-  assert.deepEqual((await requester.detail(90213)).envelopes, []);
+  const created = await agent.openEnvelope(90213, {
+    kind: 'SUPPLIER', subject: 'Synthetic supplier confirmation',
+    to: ['desk@example.invalid'], cc: ['ops@example.invalid'], body: 'Synthetic message only',
+  });
+  const envelope = created.envelopes.find(e => e.subject === 'Synthetic supplier confirmation');
+  assert.ok(envelope);
+  const replied = await agent.replyEnvelope(envelope.id, { body: 'Synthetic follow-up only' });
+  const responseThread = replied.envelopes.find(e => e.id === envelope.id);
+  assert.deepEqual(responseThread.participants, envelope.participants);
+  const followUp = responseThread.messages.find(m => m.body === 'Synthetic follow-up only');
+  assert.deepEqual([...followUp.deliveredTo].sort(), ['desk@example.invalid', 'ops@example.invalid']);
+  await agent.comment(90213, { body: 'Local verification note', internal: true });
+  const requesterDetail = await requester.detail(90213);
+  assert.deepEqual(requesterDetail.envelopes, []);
+  assert.ok(!requesterDetail.comments.some(c => c.body === 'Local verification note'));
 });
 
 test('E through Next proxy, mounted engines and Postgres: examples open and export exceeds 3,000', {
@@ -91,4 +105,7 @@ test('B through Next proxy, Fastify and Postgres: urgent regional routing, shift
   const assigned = await agent.assign(routed.id,{assigneeId:routed.assignee.id,expectedVersion:noOwner.version});
   assert.equal(assigned.assignee.id,routed.assignee.id);
   assert.ok(assigned.timeline.some(e=>e.type==='UNASSIGNED'));
+  const pending = await agent.setStatus(routed.id, { to: 'PENDING', expectedVersion: assigned.version });
+  assert.equal(pending.status, 'PENDING');
+  assert.equal((await agent.detail(routed.id)).status, 'PENDING');
 });

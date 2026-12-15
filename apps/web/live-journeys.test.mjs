@@ -83,6 +83,12 @@ test('live C: transfer persists envelope TO/CC and existing message recipient sn
     await detail.getByRole('button', { name: 'Transfer ticket', exact: true }).click();
     await detail.getByText(/Unassigned.*MEA OPS|Elena.*MEA OPS|Omar.*MEA OPS/).first().waitFor();
     assert.equal(await envelopes.innerText(), before);
+    const supplier = envelopes.locator('.envelope').filter({ hasText: 'SUPPLIER' });
+    await supplier.getByLabel('Reply in supplier thread').fill('Synthetic post-transfer reply');
+    await supplier.getByRole('button', { name: 'Log reply' }).click();
+    await supplier.getByText('Synthetic post-transfer reply').waitFor();
+    const reply = supplier.getByRole('listitem').filter({ hasText: 'Synthetic post-transfer reply' });
+    assert.match(await reply.innerText(), /Recipients: .*hotelbeds\.com.*jumeirah-dubai\.ae/);
     await login(page, 'lon');
     await filterBooking(page, 'TBOH-90213');
     await page.getByRole('button', { name: /#90213/ }).click();
