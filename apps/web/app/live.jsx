@@ -1,12 +1,14 @@
 'use client';
 import { useState, useRef } from 'react';
-import { FIXTURE, INTENTS, QUEUES, can, canTransition } from '@chronocase/shared';
+import { FIXTURE, INTENTS, PRIORITIES, QUEUES, can, canTransition } from '@chronocase/shared';
 import { apiClient } from '../api-client.mjs';
 import Insights from './insights.jsx';
 
 function viewFor(role) {
   return role === 'REQUESTER' ? 'mine' : role === 'ESCALATION_MANAGER' ? 'escalations' : 'all';
 }
+const PAGE_SIZE = 60;
+const EMPTY_FILTERS = { view: '', queue: '', intent: '', bookingRef: '' };
 function display(value) { return value?.replaceAll('_', ' ') ?? '—'; }
 
 export default function LiveWorkbench({ onFixture }) {
@@ -23,10 +25,11 @@ export default function LiveWorkbench({ onFixture }) {
   const [suggestion, setSuggestion] = useState(null);
   const [digest, setDigest] = useState(null);
   const [showInsights, setShowInsights] = useState(false);
-  const [queueFilters, setQueueFilters] = useState({ view:'', queue:'', intent:'' });
+  const [queueFilters, setQueueFilters] = useState(EMPTY_FILTERS);
   const applied = useRef({});
+  const [page, setPage] = useState(0);
   const [total, setTotal] = useState(0);
-  const [draft, setDraft] = useState({ bookingRef: '', title: '', description: '', lcd: '', checkIn: '', intent: '' });
+  const [draft, setDraft] = useState({ bookingRef: '', title: '', description: '', lcd: '', checkIn: '', intent: '', priority: 'NORMAL' });
   const selected = useRef(null);
   const running = useRef(false);
 
@@ -44,10 +47,12 @@ export default function LiveWorkbench({ onFixture }) {
 
   async function refresh(current) {
     const api = apiClient(current);
-    const filters = current.user.role === 'REQUESTER' ? {} : applied.current;
+    const filters = current.user.role === 'REQUESTER'
+      ? (applied.current.bookingRef ? { bookingRef: applied.current.bookingRef } : {}) : applied.current;
     const { view, ...query } = filters;
     const list = await api.list(view ?? viewFor(current.user.role), query);
     setTickets(list.items);
+    setPage(0);
     setTotal(list.total);
     return api;
   }
@@ -60,12 +65,12 @@ export default function LiveWorkbench({ onFixture }) {
     event.preventDefault();
     run(async () => {
       const payload = { bookingRef: draft.bookingRef.trim(), title: draft.title.trim(), description: draft.description.trim(),
-        priority: 'NORMAL', ...(draft.intent ? { intent: draft.intent } : {}), ...(draft.lcd ? { lcd: new Date(draft.lcd).toISOString() } : {}),
+        priority: draft.priority, ...(draft.intent ? { intent: draft.intent } : {}), ...(draft.lcd ? { lcd: new Date(draft.lcd).toISOString() } : {}),
         ...(draft.checkIn ? { checkIn: new Date(draft.checkIn).toISOString() } : {}) };
       const ticket = await apiClient(session).create(payload);
       selected.current = ticket.id;
       setDetail(ticket);
-      setDraft({ bookingRef: '', title: '', description: '', lcd: '', checkIn: '', intent: '' });
+      setDraft({ bookingRef: '', title: '', description: '', lcd: '', checkIn: '', intent: '', priority: 'NORMAL' });
       await refresh(session);
     });
   };
@@ -116,7 +121,7 @@ export default function LiveWorkbench({ onFixture }) {
       <nav className="controls" aria-label="Workbench controls">
         <button disabled={busy} onClick={onFixture}>Synthetic fixture</button>
         {can(role,'report:read') && <button disabled={busy} onClick={() => setShowInsights(true)}>Insights</button>}
-        {session && <button disabled={busy} onClick={() => { setSession(null); setTickets([]); setDetail(null); setShowInsights(false); selected.current = null; setError(''); }}>Sign out of demo</button>}
+        {session && <button disabled={busy} onClick={() => { setSession(null); setTickets([]); setDetail(null); setShowInsights(false); selected.current = null; setQueueFilters(EMPTY_FILTERS); applied.current = {}; setError(''); }}>Sign out of demo</button>}
       </nav>
     </header>
     <section className="intro">
@@ -152,6 +157,9 @@ export default function LiveWorkbench({ onFixture }) {
         <label>Intent<select value={draft.intent} onChange={e => setDraft({ ...draft, intent: e.target.value })}>
           <option value="">Suggest intent</option>{INTENTS.map(intent => <option key={intent}>{intent}</option>)}
         </select></label>
+        <label>Priority<select value={draft.priority} onChange={e => setDraft({ ...draft, priority: e.target.value })}>
+          {PRIORITIES.map(priority => <option key={priority}>{priority}</option>)}
+        </select></label>
         <label>Title<input required value={draft.title} onChange={e => { setSuggestion(null); setDraft({ ...draft, title: e.target.value }); }} maxLength={200}/></label>
         <label>Description<textarea value={draft.description} onChange={e => { setSuggestion(null); setDraft({ ...draft, description: e.target.value }); }} maxLength={5000}/></label>
         <label>Check-in (local time)<input type="datetime-local" value={draft.checkIn} onChange={e => setDraft({ ...draft, checkIn: e.target.value })}/></label>
@@ -172,17 +180,19 @@ export default function LiveWorkbench({ onFixture }) {
             const api = await refresh(session);
             if (selected.current != null) setDetail(await api.detail(selected.current));
           })}>Refresh</button></div>
-          {!isRequester && <form className="queue-filters controls" onSubmit={event => {
+          <form className="queue-filters controls" onSubmit={event => {
             event.preventDefault();
             run(async () => {
-              applied.current = Object.fromEntries(Object.entries(queueFilters).filter(([,value])=>value));
+              applied.current = Object.fromEntries(Object.entries(queueFilters).filter(([,value])=>value.trim()).map(([key,value])=>[key,value.trim()]));
               setDetail(null);
               selected.current=null;
               await refresh(session);
             });
           }}>
+            <label>Filter by booking reference <input value={queueFilters.bookingRef} onChange={e=>setQueueFilters({...queueFilters,bookingRef:e.target.value})} maxLength={64}/></label>
+            {!isRequester && <>
             <label>View <select value={queueFilters.view} onChange={e=>setQueueFilters({...queueFilters,view:e.target.value})}>
-              <option value="">Default</option><option value="queue">Unassigned queue</option><option value="mine">My queue</option>
+              <option value="">Default</option><option value="triage">Unassigned queue</option><option value="mine">My queue</option>
               <option value="escalations">Escalations</option><option value="all">All tickets</option>
             </select></label>
             <label>Region queue <select value={queueFilters.queue} onChange={e=>setQueueFilters({...queueFilters,queue:e.target.value})}>
@@ -191,12 +201,17 @@ export default function LiveWorkbench({ onFixture }) {
             <label>Filter by intent <select value={queueFilters.intent} onChange={e=>setQueueFilters({...queueFilters,intent:e.target.value})}>
               <option value="">All intents</option>{[...new Set(INTENTS.map(i=>i.split('::')[0])),...INTENTS].map(i=><option key={i}>{i}</option>)}
             </select></label>
+            </>}
             <button disabled={busy}>Apply filters</button>
-          </form>}
+          </form>
           {busy && <p role="status" className="notice">Loading live data…</p>}
-          {!busy && total > tickets.length && <p className="notice">Showing {tickets.length} of {total} tickets. Narrow the queue with filters.</p>}
+          {tickets.length > PAGE_SIZE && <div className="controls" aria-label="Queue pages">
+            <button disabled={busy || page === 0} onClick={() => setPage(page - 1)}>Previous page</button>
+            <span>{page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, tickets.length)} of {total} tickets</span>
+            <button disabled={busy || (page + 1) * PAGE_SIZE >= tickets.length} onClick={() => setPage(page + 1)}>Next page</button>
+          </div>}
           {!tickets.length && !busy ? <p className="notice">No tickets in this queue.</p> : <table><thead><tr><th>Ticket</th><th>Booking</th><th>Status</th></tr></thead>
-            <tbody>{tickets.map(ticket => <tr key={ticket.id}>
+            <tbody>{tickets.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map(ticket => <tr key={ticket.id}>
               <td><button className="ticket" aria-pressed={ticket.id === selected.current} disabled={busy} onClick={() => openDetail(ticket.id)}><strong>{ticket.title}</strong><span>#{ticket.id} · {ticket.agency.code}</span></button></td>
               <td className="mono">{ticket.bookingRef}</td><td><span className="status">{display(ticket.status)}</span></td>
             </tr>)}</tbody></table>}

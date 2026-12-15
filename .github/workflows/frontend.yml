@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   frontend:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     defaults:
       run:
@@ -36,3 +36,69 @@ jobs:
           done
           curl --fail --silent http://127.0.0.1:3101/ >/dev/null
           npm run test:browser
+
+  live:
+    name: Live Chromium journeys A–E
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dot/frontend'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          # Synthetic, disposable runner database. No account credentials.
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: chronocase_browser_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-retries 12
+    env:
+      DATABASE_URL: postgresql://postgres@127.0.0.1:5432/chronocase_browser_test
+      CLOCK_NOW: '2026-12-17T08:00:00Z'
+      CHRONOCASE_EMBEDDER: hash
+      CHRONOCASE_API_ORIGIN: http://127.0.0.1:4000
+      CHRONOCASE_DISPOSABLE_DB: '1'
+      CHRONOCASE_TEST_ENGINES: '1'
+      DEMO_URL: http://127.0.0.1:3101
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Assemble pinned backend in a disposable checkout
+        env:
+          BACKEND_REF: ac33d78dcac19c9cbc014e3b5abb8ea4198fd09e
+        run: |
+          git fetch --no-tags origin "$BACKEND_REF"
+          git -c user.name=ChronoCase-CI -c user.email=ci@example.invalid merge --no-edit "$BACKEND_REF"
+      - name: Install dependencies and seed PostgreSQL
+        run: |
+          (cd packages/shared && npm ci)
+          (cd packages/engines && npm ci --ignore-scripts)
+          (cd apps/api && npm ci --ignore-scripts && npm run generate && npm run db:push && npm run seed)
+          node packages/engines/scripts/seed-55k.mjs
+          (cd apps/web && npm ci && npm run build && npx playwright install --with-deps --only-shell chromium)
+      - name: Run live Chromium journey checks
+        run: |
+          export JWT_SECRET="$(openssl rand -hex 32)"
+          node apps/api/src/server.mjs >/tmp/chronocase-api.log 2>&1 &
+          api=$!
+          (cd apps/web && exec ./node_modules/.bin/next start --hostname 127.0.0.1 --port 3101) >/tmp/chronocase-web.log 2>&1 &
+          web=$!
+          trap 'kill "$api" "$web" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl --fail --silent "$DEMO_URL/api/health" >/dev/null; then break; fi
+            sleep 1
+          done
+          if ! curl --fail --silent "$DEMO_URL/api/health" >/dev/null; then
+            tail -40 /tmp/chronocase-{api,web}.log
+            exit 1
+          fi
+          (cd apps/web && npm run test:live)
