@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { FIXTURE, EngineHealth, IntentSuggestion, LinkResult, TicketLinks, Digest, ThemesReport, EXPORT_COLUMNS } from '@chronocase/shared';
 import { setup } from '../../../apps/api/test/helpers.mjs';
 import { closePool } from '../src/export.mjs';
-import { seedBulk } from '../scripts/seed-55k.mjs';
+import { seedBulk, tenantRouter } from '../scripts/seed-55k.mjs';
+import pg from 'pg';
 
 process.env.CHRONOCASE_EMBEDDER ??= 'hash';
 
@@ -110,6 +111,27 @@ test('bulk seed stays inside one organisation and never replaces another tenant\
       JOIN "Agency" a ON a.id = t."agencyId" LEFT JOIN "User" u ON u.id = t."assigneeId"
      WHERE t.id >= 200001 AND (a."organizationId" <> 'org_tbo' OR u."organizationId" <> 'org_tbo')`);
   assert.equal(foreign, 0, 'bulk tickets use only the tbo org\'s agencies and agents');
+  // Team queues come from the tenant's own routing table and Queue rows, never from hard-coded codes.
+  const queuesUsed = await p.$queryRawUnsafe(`SELECT t.queue, COUNT(*)::int AS n, BOOL_OR(q.id IS NULL) AS missing
+      FROM "Ticket" t LEFT JOIN "Queue" q ON q.code = t.queue AND q."organizationId" = 'org_tbo'
+     WHERE t.id >= 200001 GROUP BY t.queue`);
+  assert.ok(queuesUsed.every(q => !q.missing), `every bulk queue exists for the org: ${JSON.stringify(queuesUsed)}`);
+  assert.ok(queuesUsed.filter(q => q.queue !== 'TRIAGE').length >= 2, `routing spreads over team queues: ${JSON.stringify(queuesUsed)}`);
+  const [{ triaged }] = await p.$queryRawUnsafe(`SELECT COUNT(*)::int AS triaged FROM "Ticket" WHERE id >= 200001 AND queue = 'TRIAGE' AND "assigneeId" IS NOT NULL`);
+  assert.equal(triaged, 0, 'a ticket left in TRIAGE is unassigned, as the API leaves it');
+
+  // An org without a routing table routes everything to TRIAGE; one naming a queue it lacks falls back too.
+  const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await client.connect();
+  try {
+    const acmeAgencies = [{ region: 'MEA' }], acmeAgents = [{ region: 'MEA', shiftStart: 0, shiftEnd: 24 }];
+    const none = await tenantRouter(client, acme.id, acmeAgencies, acmeAgents);
+    assert.equal(none('MEA', 9, 'URGENT'), 'TRIAGE');
+    const tbo = await p.organization.findUniqueOrThrow({ where: { id: 'org_tbo' }, select: { routingRules: true } });
+    await p.organization.update({ where: { id: acme.id }, data: { routingRules: tbo.routingRules } });
+    const borrowed = await tenantRouter(client, acme.id, acmeAgencies, acmeAgents);
+    for (const pr of ['LOW', 'NORMAL', 'HIGH', 'URGENT']) assert.equal(borrowed('MEA', 9, pr), 'TRIAGE', 'acme has no team queues, so tbo\'s codes fall back');
+  } finally { await client.end(); }
 
   await assert.rejects(seedBulk({ org: 'acme-test', count: 10, log: () => {} }), /another organisation/);
   await assert.rejects(seedBulk({ org: 'no-such-org', count: 10, log: () => {} }), /No organisation/);

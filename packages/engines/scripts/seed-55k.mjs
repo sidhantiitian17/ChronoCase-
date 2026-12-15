@@ -8,9 +8,13 @@
 // tickets never mix tenants. Bulk rows use ids from 200001 and are replaced on every run, so the demo seed
 // and its next ticket id (77419) are never touched. The bulk range holds one org at a time: seeding a
 // different org refuses rather than deleting another tenant's rows. Everything is synthetic.
+// Team queues come from the tenant's own data: each untriaged-or-later ticket is routed with the org's
+// routing table (Organization.routingRules, the same ZEN table the API uses) on { agentsOnShift, region,
+// priority }, and a queue the org does not have falls back to TRIAGE, exactly as the API does.
 import pg from 'pg';
 import copyStreams from 'pg-copy-streams';
 import { Readable } from 'node:stream';
+import { createRequire } from 'node:module';
 import { pipeline } from 'node:stream/promises';
 import { FIXTURE, slackMinutes, slaState, qscore } from '@chronocase/shared';
 
@@ -89,6 +93,44 @@ async function copyRows(client, sql, rows) {
   await pipeline(Readable.from(rows, { objectMode: false }), client.query(copyStreams.from(sql)));
 }
 
+const isOnShift = (a, hour) => a.shiftStart != null && a.shiftEnd != null && a.shiftStart <= hour && hour < a.shiftEnd;
+
+/** Load the API's ZEN engine (bulk seeding runs after apps/api is installed, so it resolves from there). */
+async function loadZen() {
+  try { return await import('@gorules/zen-engine'); } catch {}
+  const require = createRequire(new URL('../../../apps/api/package.json', import.meta.url));
+  return import(require.resolve('@gorules/zen-engine'));
+}
+
+/**
+ * Precompute the org's routing for every (region, UTC hour, priority): a few hundred evaluations, so the
+ * 55K loop stays synchronous. Returns route(region, hour, priority) -> queue code that exists for the org.
+ */
+export async function tenantRouter(client, organizationId, agencies, agents) {
+  const { rows: [org] } = await client.query('SELECT "routingRules" FROM "Organization" WHERE id = $1', [organizationId]);
+  const { rows: queueRows } = await client.query('SELECT code FROM "Queue" WHERE "organizationId" = $1', [organizationId]);
+  const queues = new Set(queueRows.map(q => q.code));
+  const table = new Map();
+  if (org?.routingRules) {
+    const { ZenEngine } = await loadZen();
+    const engine = new ZenEngine();
+    try {
+      const decision = engine.createDecision(Buffer.from(JSON.stringify(org.routingRules)));
+      for (const region of new Set(agencies.map(a => a.region))) {
+        const regional = agents.filter(a => a.region === region);
+        for (let hour = 0; hour < 24; hour++) {
+          const agentsOnShift = regional.filter(a => isOnShift(a, hour)).length;
+          for (const priority of ['LOW', 'NORMAL', 'HIGH', 'URGENT']) {
+            const { result } = await decision.evaluate({ agentsOnShift, region, priority });
+            table.set(`${region}|${hour}|${priority}`, result?.queue && queues.has(result.queue) ? result.queue : 'TRIAGE');
+          }
+        }
+      }
+    } finally { engine.dispose?.(); }
+  }
+  return (region, hour, priority) => table.get(`${region}|${hour}|${priority}`) ?? 'TRIAGE';
+}
+
 export async function seedBulk({ connectionString = process.env.DATABASE_URL, org = ORG, count = COUNT, now = NOW, log = console.log } = {}) {
   const client = new pg.Client({ connectionString });
   await client.connect();
@@ -98,7 +140,8 @@ export async function seedBulk({ connectionString = process.env.DATABASE_URL, or
     if (!organization) throw new Error(`No organisation with slug '${org}': run the apps/api seed first, or pass --org <slug>`);
     const { rows: agencies } = await client.query('SELECT id, code, region, tier FROM "Agency" WHERE "organizationId" = $1 ORDER BY code', [organization.id]);
     if (!agencies.length) throw new Error(`Organisation '${org}' has no agencies: run the apps/api seed first`);
-    const { rows: agents } = await client.query(`SELECT id, region FROM "User" WHERE role = 'AGENT' AND "organizationId" = $1`, [organization.id]);
+    const { rows: agents } = await client.query(`SELECT id, region, "shiftStart", "shiftEnd" FROM "User" WHERE role = 'AGENT' AND "organizationId" = $1`, [organization.id]);
+    const route = await tenantRouter(client, organization.id, agencies, agents);
     const { rows: [foreign] } = await client.query(
       `SELECT COUNT(*)::int AS n FROM "BookingCase" bc JOIN "Agency" a ON a.id = bc."agencyId"
         WHERE bc.id LIKE 'bulk_%' AND a."organizationId" <> $1`, [organization.id]);
@@ -134,8 +177,10 @@ export async function seedBulk({ connectionString = process.env.DATABASE_URL, or
       // Older tickets are closed; the last two weeks hold the live queue.
       const status = ageDays > 14 ? (rnd() < 0.85 ? 'CLOSED' : 'RESOLVED') : pick(['NEW', 'OPEN', 'OPEN', 'PENDING', 'RESOLVED']);
       const regionAgents = agents.filter(a => a.region === bc.agency.region);
-      const assignee = status === 'NEW' || !regionAgents.length ? null : pick(regionAgents).id;
-      const queue = status === 'NEW' ? 'TRIAGE' : bc.agency.region === 'EU' ? 'EU_OPS' : 'MEA_OPS';
+      const queue = status === 'NEW' ? 'TRIAGE' : route(bc.agency.region, createdAt.getUTCHours(), priority);
+      // Always draw the agent so the PRNG sequence (and so the rest of the data) does not depend on routing.
+      const drawn = status === 'NEW' || !regionAgents.length ? null : pick(regionAgents).id;
+      const assignee = queue === 'TRIAGE' ? null : drawn;
       const lcd = new Date(createdAt.getTime() + (1 + rnd() * 10) * DAY);
       const checkIn = new Date(lcd.getTime() + (1 + rnd() * 5) * DAY);
       const repeat = (caseTickets.get(bc.id) ?? 0) + 1;
