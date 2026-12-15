@@ -18,7 +18,7 @@ export async function sweepSla({ prisma, now }) {
     const stored = storedSla(sla);
     const escalate = stored.slaState === 'BREACHED' && ticket.status !== 'ESCALATED' && canTransition(ticket.status, 'ESCALATED');
     const bandChanged = stored.slaState !== ticket.slaState;
-    if (!bandChanged && !escalate && stored.slackMinutes === ticket.slackMinutes) continue;
+    if (!bandChanged && !escalate && stored.slackMinutes === ticket.slackMinutes && stored.qscore === ticket.qscore) continue;
 
     await prisma.$transaction(async tx => {
       const event = data => tx.caseEvent.create({ data: { bookingCaseId: ticket.bookingCaseId, ticketId: ticket.id, createdAt: now, ...data } });
@@ -43,4 +43,17 @@ export async function sweepSla({ prisma, now }) {
     });
   }
   return result;
+}
+
+/**
+ * Lists are ordered in SQL by the stored Q-score, which counts repeat contacts. When a new contact joins
+ * a case the earlier tickets' Q-scores change too, so refresh them (Q-score only; bands stay with the sweep).
+ */
+export async function refreshQscores(db, where, now) {
+  const tickets = await db.ticket.findMany({ where, include: TICKET_INCLUDE });
+  for (const t of tickets) {
+    const { qscore } = computeSla({ now, bookingCase: t.bookingCase, ticket: t, tier: t.agency.tier, region: t.agency.region,
+      repeatCount: t.bookingCase.tickets.length });
+    if (qscore !== t.qscore) await db.ticket.update({ where: { id: t.id }, data: { qscore } });
+  }
 }

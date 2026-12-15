@@ -33,7 +33,7 @@ Finance is a workflow step (the FINANCE queue and the Finance reserve on the SLA
 | Method and path | Who | What |
 |---|---|---|
 | `POST /api/auth/login`, `GET /api/me` | anyone | demo sign-in, current user |
-| `GET /api/tickets?view=triage\|mine\|queue\|escalations\|all` | signed in | lists; requesters always get only their agency. Filters: `queue`, `status`, `region`, `intent` (L1 or L1::L2), `bookingRef` (linked-case view) |
+| `GET /api/tickets?view=triage\|mine\|queue\|escalations\|all` | signed in | lists, highest Q-score first; requesters always get only their agency. Filters: `queue`, `status`, `region`, `intent` (L1 or L1::L2), `bookingRef` (linked-case view). Paged: `limit` (1 to 500, default 200) and `offset`; the reply has `total` and `nextOffset` (null on the last page) |
 | `POST /api/tickets` | requester, agent | create; classifies intent if none picked, links by booking reference or similarity, routes, computes SLA |
 | `GET /api/tickets/:id` | signed in | detail; requesters get public timeline entries and public comments only, no routing, no side conversations |
 | `POST /api/tickets/:id/status` | agent, EM | OPEN, PENDING, RESOLVED, CLOSED along the status flow |
