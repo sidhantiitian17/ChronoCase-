@@ -65,6 +65,14 @@ test('bulk seed + themes: XML LCD hold race is the top theme, +180% week over we
   assert.ok(race.wow >= 100, `wow ${race.wow}`);
   assert.equal(race.examples.length, 3);
   await ctx.call('tariq', 'GET', '/api/insights/themes', { status: 403 });
+
+  // A repeat view is served from the cache and matches; moving a ticket out of the window rebuilds it.
+  const again = await ctx.call('vikram', 'GET', '/api/insights/themes', { status: 200, schema: ThemesReport });
+  assert.deepEqual(again.body, t.body);
+  const exampleId = race.examples[0].id ?? race.examples[0].ticketId ?? race.examples[0];
+  await ctx.prisma.ticket.update({ where: { id: Number(exampleId) }, data: { createdAt: new Date('2020-01-01T00:00:00Z') } });
+  const after = await ctx.call('vikram', 'GET', '/api/insights/themes', { status: 200, schema: ThemesReport });
+  assert.equal(after.body.total, t.body.total - 1, 'the cached report was rebuilt after the change');
 });
 
 test('export streams every row to the lead, uncapped, in constant memory', async () => {
