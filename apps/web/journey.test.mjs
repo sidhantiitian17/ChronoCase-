@@ -67,7 +67,7 @@ test('live frontend reads the shared schema and escalates through the HTTP contr
       intent: { code: 'REFUND::STATUS', source: 'SUGGESTED', confidence: 0.9 },
       sla: { state: 'AT_RISK', slackMinutes: 180, qscore: 153, deadline: FIXTURE.lcd },
       repeatCount: 3, version: 1, createdAt: FIXTURE.now, updatedAt: FIXTURE.now,
-      checkIn: FIXTURE.checkIn, lcd: FIXTURE.lcd, routing: { ruleId: 'R-demo', reason: 'MEA and priority' },
+      checkIn: FIXTURE.checkIn, lcd: FIXTURE.lcd, dependencies: null, routing: { ruleId: 'R-demo', reason: 'MEA and priority' },
       linked: [{ id: 77417, title: 'Prior contact', status: 'RESOLVED', createdAt: FIXTURE.now }],
       timeline: [], comments: [], envelopes: [],
     };
@@ -115,7 +115,7 @@ test('lead insights open the exact linked ticket in the mocked live HTTP contrac
       status: 'OPEN', queue: 'EU_OPS', priority: 'NORMAL', assignee: null,
       intent: { code: 'TECH_ISSUE::XML_SYNC', source: 'SELECTED', confidence: null },
       sla: {state:'HEALTHY',slackMinutes:null,qscore:0,deadline:null}, repeatCount:1, version:1,
-      createdAt:FIXTURE.now, updatedAt:FIXTURE.now, description:'', checkIn:null,lcd:null,routing:null,
+      createdAt:FIXTURE.now, updatedAt:FIXTURE.now, description:'', checkIn:null,lcd:null,dependencies:null,routing:null,
       linked:[],timeline:[],comments:[],envelopes:[] };
     await page.route('**/api/**', async route => {
       const path = new URL(route.request().url()).pathname;
@@ -131,6 +131,8 @@ test('lead insights open the exact linked ticket in the mocked live HTTP contrac
           terms:['lcd'],count:42,lastWeek:15,wow:180,trend:'UP',bug:null,
           examples:[{id:ticket.id,title:ticket.title,bookingRef:ticket.bookingRef,createdAt:FIXTURE.now}] }],
       }});
+      if (path === '/api/tickets') return route.fulfill({ json:{ items:[], total:0 } });
+      if (path === '/api/agents') return route.fulfill({ json:{ items:[] } });
       if (path === '/api/tickets/90213') return route.fulfill({ json:ticket });
       throw new Error('Unexpected route: '+path);
     });
@@ -138,6 +140,7 @@ test('lead insights open the exact linked ticket in the mocked live HTTP contrac
     await page.getByRole('button',{name:'Live API'}).click();
     await page.getByLabel('Demo account').selectOption('vikram');
     await page.getByRole('button',{name:'Connect to API'}).click();
+    await page.getByRole('button',{name:'Insights', exact:true}).click();
     await page.getByText('(fallback, not FastEmbed)',{exact:false}).waitFor();
     await page.getByRole('button',{name:/#90213.*Exact insights sample/}).click();
     await page.getByRole('complementary',{name:'Live ticket detail'}).getByRole('heading',{name:'Exact insights sample'}).waitFor();
