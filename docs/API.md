@@ -121,8 +121,9 @@ transition that isn't allowed), 413 `PAYLOAD_TOO_LARGE` (bodies are capped at 25
 - **Large extracts:** the export streams `COPY ... TO STDOUT` straight to the response, so memory stays flat
   whatever the row count. Beyond that, the same query can write to object storage on a schedule, and the
   Parquet archive is already queryable with DuckDB.
-- **Near-realtime sync:** the deck plans short-interval polling of the list endpoints in the web app. The
-  step after that is server-sent events fed by Postgres `LISTEN/NOTIFY` on the case-event table, which every
-  state change already writes in the same transaction.
+- **Near-realtime sync:** `GET /api/events` streams `ticket.changed` events over Server-Sent Events (see
+  Live updates above), with polling of the list endpoints as the fallback. With several API instances the
+  events move to Postgres `LISTEN/NOTIFY` on the case-event table, which every state change already writes
+  in the same transaction.
 - **Retention for the demo:** open and recent tickets stay in Postgres; closed tickets older than 90 days
   are copied to Parquet (`npm run archive` in `packages/engines`); source rows are kept.

@@ -92,6 +92,8 @@ can be copied to Parquet with `npm run archive` in `packages/engines` (DuckDB); 
 - FastEmbed needs to download its model once. Offline, or where the model host is blocked, linking and
   themes run on the hash n-gram fallback; results are coarser and the health route reports it.
 - Availability, shifts and regional calendars are simulated (`/api/sim/*`, only while the clock is frozen).
-- Near-realtime sync: the deck plans short-interval polling of the queue; SSE is the upgrade path. Not
-  built into the UI yet.
+- Live updates use an in-process event bus, so they reach browsers connected to the same API instance.
+  Running several instances needs the bus moved to Postgres `LISTEN/NOTIFY`.
+- The sign-in rate limit is kept in memory per instance; behind several instances it belongs in the
+  load balancer or a shared store.
 - Demo login is passwordless and loopback only; there is no real identity provider.
