@@ -1,0 +1,86 @@
+import { API, ErrorBody, LoginInput, LoginOutput, CreateTicketInput, TicketList,
+  TicketDetail, TicketQuery, EscalateInput, TransferInput, AssignInput, AgentList, IntentInput, StatusInput, CommentInput, OpenEnvelopeInput, EnvelopeMessageInput, ENGINE_API, EngineHealth, ThemesQuery, ThemesReport, ExportQuery, SuggestIntentInput, IntentSuggestion, Digest } from '@chronocase/shared';
+
+export class ApiError extends Error {
+  constructor(message, status, code) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function apiClient({ token, transport = fetch } = {}) {
+  async function request(route, output, { id, envelopeId, query, body } = {}) {
+    const path = route.path.replace(':id', () => {
+      if (route === API.envelopeMessage) {
+        if (typeof envelopeId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(envelopeId)) throw new TypeError('Invalid conversation ID.');
+        return envelopeId;
+      }
+      if (!Number.isSafeInteger(id) || id <= 0) throw new TypeError('Invalid ticket ID.');
+      return String(id);
+    });
+    const url = query ? path + '?' + new URLSearchParams(query) : path;
+    const response = await transport(url, {
+      method: route.method,
+      cache: 'no-store',
+      redirect: 'error',
+      headers: {
+        Accept: 'application/json',
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok) {
+      const parsed = ErrorBody.safeParse(data);
+      throw new ApiError(parsed.success ? parsed.data.error.message : 'The live API is unavailable.', response.status,
+        parsed.success ? parsed.data.error.code : 'INVALID_RESPONSE');
+    }
+    const parsed = output.safeParse(data);
+    if (!parsed.success) throw new ApiError('The server response does not match the shared API contract.', response.status, 'INVALID_RESPONSE');
+    return parsed.data;
+  }
+
+  async function exportCsv(filters = {}) {
+    const route = ENGINE_API.exportTickets;
+    const query = new URLSearchParams(ExportQuery.parse(filters));
+    const response = await transport(route.path + (query.size ? '?' + query : ''), {
+      method: route.method, cache: 'no-store', redirect: 'error', headers: {
+        Accept: 'text/csv', ...(token ? { Authorization: 'Bearer ' + token } : {}),
+      },
+    });
+    if (!response.ok) {
+      const error = ErrorBody.safeParse(await response.json().catch(() => null));
+      throw new ApiError(error.success ? error.data.error.message : 'CSV export is unavailable.', response.status,
+        error.success ? error.data.error.code : 'INVALID_RESPONSE');
+    }
+    if (!/^text\/csv(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) {
+      throw new ApiError('The server did not return a CSV export.', response.status, 'INVALID_RESPONSE');
+    }
+    return response;
+  }
+
+  return {
+    exportCsv,
+    health: () => request(ENGINE_API.engineHealth, EngineHealth),
+    themes: (query = {}) => request(ENGINE_API.themes, ThemesReport, { query: ThemesQuery.parse(query) }),
+    suggestIntent: body => request(ENGINE_API.suggestIntent, IntentSuggestion, { body: SuggestIntentInput.parse(body) }),
+    digest: id => request(ENGINE_API.digest, Digest, { id }),
+    login: email => request(API.login, LoginOutput, { body: LoginInput.parse({ email }) }),
+    list: (view, filters = {}) => request(API.listTickets, TicketList, { query: TicketQuery.parse({ ...filters, view }) }),
+    detail: id => request(API.getTicket, TicketDetail, { id }),
+    create: body => request(API.createTicket, TicketDetail, { body: CreateTicketInput.parse(body) }),
+    escalate: (id, reason) => request(API.escalate, TicketDetail, { id, body: EscalateInput.parse({ reason }) }),
+    claim: id => request(API.claim, TicketDetail, { id, body: {} }),
+    agents: () => request(API.agents, AgentList),
+    assign: (id, body) => request(API.assign, TicketDetail, { id, body: AssignInput.parse(body) }),
+    transfer: (id, body) => request(API.transfer, TicketDetail, { id, body: TransferInput.parse(body) }),
+    setStatus: (id, body) => request(API.status, TicketDetail, { id, body: StatusInput.parse(body) }),
+    comment: (id, body) => request(API.comment, TicketDetail, { id, body: CommentInput.parse(body) }),
+    openEnvelope: (id, body) => request(API.openEnvelope, TicketDetail, { id, body: OpenEnvelopeInput.parse(body) }),
+    replyEnvelope: (envelopeId, body) => request(API.envelopeMessage, TicketDetail, { envelopeId, body: EnvelopeMessageInput.parse(body) }),
+    setIntent: (id, intent) => request(API.intent, TicketDetail, { id, body: IntentInput.parse({ intent }) }),
+  };
+}
