@@ -37,10 +37,10 @@ use `DATABASE_URL=postgresql://… ./scripts/setup.sh --no-docker`. `--help` lis
 Manual steps, if you'd rather run each piece yourself: see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#running-the-api) and
 [apps/web/README.md](apps/web/README.md).
 
-**Everything in containers (not verified):** `docker compose -f deploy/compose.full.yml --env-file .env up --build`
-runs Postgres, the API and the web app together; see [deploy/README.md](deploy/README.md). Our sandbox has
-no Docker, so neither this nor the Docker step inside `setup.sh` has been run. `setup.sh --no-docker` with
-your own Postgres is the tested path, and CI runs it on every push to a `claude/` or `dot/` branch.
+**Everything in containers (not verified by us):** `docker compose up --build` runs Postgres, the API and
+the web app together on http://localhost:3000; see [docs/DOCKER.md](docs/DOCKER.md). Our sandbox has no
+Docker, so neither that nor the Docker step inside `setup.sh` has been run here. `setup.sh --no-docker`
+with your own Postgres is the tested path, and CI runs it on every push to a `claude/` or `dot/` branch.
 
 ### Demo accounts (no password)
 

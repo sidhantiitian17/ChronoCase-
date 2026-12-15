@@ -43,8 +43,16 @@ if [ "$DOCKER" = 1 ]; then
     umask 077
     { echo "POSTGRES_USER=chronocase"; printf '%s=%s\n' POSTGRES_PASSWORD "$(rand_hex 16)"; echo "POSTGRES_DB=chronocase"; } > .env
   fi
+  if grep -qE '^[A-Z_]+=<' .env; then
+    echo "Your .env still has a placeholder such as <set-locally>. Fill it in, or delete .env and rerun to get generated values."
+    exit 1
+  fi
+  # docker-compose.yml needs JWT_SECRET even to start only the database; older setups didn't write it.
+  if ! grep -q '^JWT_SECRET=' .env; then
+    (umask 077; printf '%s=%s\n' JWT_SECRET "$(rand_hex 32)" >> .env)
+  fi
   set -a; . ./.env; set +a
-  DB_URL="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:5432/${POSTGRES_DB:-chronocase}"
+  DB_URL="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:${DB_PORT:-5432}/${POSTGRES_DB:-chronocase}"
   say "Starting PostgreSQL 16"
   docker compose up -d --wait db
 else
@@ -57,7 +65,7 @@ if [ ! -f apps/api/.env ]; then
   umask 077
   cat > apps/api/.env <<EOF
 DATABASE_URL=$DB_URL
-JWT_SECRET=$(rand_hex 32)
+JWT_SECRET=${JWT_SECRET:-$(rand_hex 32)}
 CLOCK_NOW=2026-12-17T08:00:00.000Z
 PORT=4000
 SLA_SWEEP_MS=60000
