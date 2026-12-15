@@ -1,11 +1,7 @@
-// Routing: the ZEN decision table picks the queue and rule (region, priority, agents on shift);
-// the code then assigns the on-shift agent in that region with the lowest open load.
-import { readFileSync } from 'node:fs';
-import { ZenEngine } from '@gorules/zen-engine';
-
-const RULES_PATH = new URL('../../../rules/routing_jdm.json', import.meta.url);
-const engine = new ZenEngine();
-const decision = engine.createDecision(readFileSync(RULES_PATH));
+// Routing: the tenant's ZEN decision table picks the queue and rule (region, priority, agents on shift);
+// the code then assigns the on-shift agent in that region with the lowest open load. The table is tenant
+// data (Organization.routingRules); a tenant without one routes everything to TRIAGE.
+import { routingDecision } from './tenant.mjs';
 const OPEN_STATUSES = ['NEW', 'OPEN', 'PENDING'];
 
 export const isOnShift = (user, now) =>
@@ -30,7 +26,17 @@ export async function routeTicket({ prisma, now, agency, priority }) {
   // Only the agency's own organization's agents are candidates (tenant isolation).
   const regional = await prisma.user.findMany({ where: { organizationId: agency.organizationId, role: 'AGENT', region: agency.region }, orderBy: { name: 'asc' } });
   const onShift = regional.filter(a => isOnShift(a, now));
-  const { result } = await decision.evaluate({ agentsOnShift: onShift.length, region: agency.region, priority });
+  const organization = await prisma.organization.findUniqueOrThrow({ where: { id: agency.organizationId },
+    select: { id: true, routingRules: true } });
+  const decision = routingDecision(organization);
+  let result = decision
+    ? (await decision.evaluate({ agentsOnShift: onShift.length, region: agency.region, priority })).result
+    : { queue: 'TRIAGE', ruleId: 'R-DEFAULT', why: 'the organization has no routing table' };
+  if (!result?.queue) result = { queue: 'TRIAGE', ruleId: result?.ruleId ?? 'R-NONE', why: 'no routing rule matched' };
+  // A table that names a queue the tenant does not have would strand the ticket: send it to TRIAGE instead.
+  if (!(await prisma.queue.findFirst({ where: { organizationId: agency.organizationId, code: result.queue }, select: { id: true } }))) {
+    result = { queue: 'TRIAGE', ruleId: result.ruleId, why: `${result.why}; queue ${result.queue} does not exist, sent to TRIAGE` };
+  }
   let assignee = null;
   let assigneeNote = 'left unassigned';
   if (result.queue !== 'TRIAGE' && onShift.length) {

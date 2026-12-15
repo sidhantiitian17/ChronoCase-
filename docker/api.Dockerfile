@@ -21,6 +21,7 @@ COPY packages/engines/scripts ./packages/engines/scripts
 COPY apps/api/prisma ./apps/api/prisma
 COPY apps/api/src ./apps/api/src
 COPY apps/api/scripts ./apps/api/scripts
+COPY apps/api/seed-data ./apps/api/seed-data
 COPY rules ./rules
 
 RUN cd /app/apps/api && npx prisma generate

@@ -13,7 +13,8 @@
     "generate": "prisma generate",
     "seed": "node --env-file-if-exists=.env src/seed.mjs",
     "start": "node --env-file-if-exists=.env src/server.mjs",
-    "test": "node --test --test-concurrency=1 test/*.test.mjs"
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "tenant:apply": "node --env-file-if-exists=.env scripts/apply-tenant.mjs"
   },
   "dependencies": {
     "@chronocase/engines": "file:../../packages/engines",

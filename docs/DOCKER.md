@@ -53,3 +53,8 @@ docker compose down -v
 - **Stopping:** `docker compose down` stops everything and keeps the data; the API finishes in-flight
   requests and exits cleanly on SIGTERM.
 - **Logs:** `docker compose logs -f api` prints one JSON line per request with its request id.
+- **API exits at start after an update that changed the database schema:** the startup step applies the
+  schema without dropping data, so a change it can't make safely stops the API. Before the first release
+  there is no data worth keeping: run `docker compose down -v` and `docker compose up --build` to start fresh.
+- **Another tenant:** `docker compose exec api npm run tenant:apply -- seed-data/<file>.json` (the file must
+  be in the image; see `docs/API.md`, "Tenant configuration").

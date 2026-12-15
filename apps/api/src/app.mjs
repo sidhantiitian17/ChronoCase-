@@ -4,7 +4,7 @@ import { classifyIntent } from '@chronocase/engines';
 import Fastify from 'fastify';
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
-  LoginInput, CreateTicketInput, TicketQuery, AssignInput, StatusInput, EscalateInput, TransferInput, DependenciesInput, SimClockInput, SimOutageInput, CALENDARS, IntentInput,
+  LoginInput, CreateTicketInput, TicketQuery, AssignInput, StatusInput, EscalateInput, TransferInput, DependenciesInput, SimClockInput, SimOutageInput, IntentInput,
   CommentInput, OpenEnvelopeInput, EnvelopeMessageInput, can, canTransition, GENERIC_TARGETS, normalizeBookingRef,
 } from '@chronocase/shared';
 import { HttpError, badRequest, unauthorized, forbidden, notFound, conflict, tooManyRequests, unavailable } from './errors.mjs';
@@ -12,9 +12,10 @@ import { signToken, verifyToken, signEventsTicket, EVENTS_TICKET_SECONDS } from 
 import { createEventBus, streamEvents } from './events.mjs';
 import { createRateLimiter } from './ratelimit.mjs';
 import { routeTicket, listAgents } from './routing.mjs';
-import { computeSla, storedSla } from './sla.mjs';
+import { computeSla, storedSla, AGENCY_WITH_CALENDAR } from './sla.mjs';
 import { sweepSla, refreshQscores } from './sweep.mjs';
 import { listOutages, addOutage } from './simulation.mjs';
+import { orgConfig, calendarsOf, queueExists, regionExists } from './tenant.mjs';
 import { seed } from './seed.mjs';
 import { TICKET_INCLUDE, DETAIL_INCLUDE, summary, detail, userPublic, routingAddress } from './present.mjs';
 
@@ -142,7 +143,7 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     let payload;
     try { payload = await verifyToken(token, jwtSecret); } catch { throw unauthorized('Session expired or invalid'); }
     if ((payload.purpose ?? null) !== (purpose ?? null)) throw unauthorized('Session expired or invalid'); // an events ticket is not a session
-    const user = await prisma.user.findUnique({ where: { id: payload.sub }, include: { agency: true, organization: true } });
+    const user = await prisma.user.findUnique({ where: { id: payload.sub }, include: { agency: { include: AGENCY_WITH_CALENDAR }, organization: true } });
     if (!user) throw unauthorized();
     return user;
   }
@@ -199,34 +200,40 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
   app.decorate('sweep', sweep);
   const requireStaff = user => { if (user.role === 'REQUESTER') throw forbidden(); };
   const requireFrozen = () => { if (!clock.frozen) throw conflict('Simulation needs a frozen clock (set CLOCK_NOW)'); };
-  const simState = extra => ({ now: clock().toISOString(), frozen: Boolean(clock.frozen), outages: listOutages(), calendars: CALENDARS, ...extra });
+  const simState = async (user, extra) => ({ now: clock().toISOString(), frozen: Boolean(clock.frozen), outages: listOutages(user.organizationId),
+    calendars: await calendarsOf(prisma, user.organizationId), ...extra });
 
   app.post('/api/ops/sla-sweep', async req => { requireStaff(await currentUser(req)); return sweep(); });
-  app.get('/api/sim', async req => { requireStaff(await currentUser(req)); return simState(); });
+  app.get('/api/sim', async req => { const user = await currentUser(req); requireStaff(user); return simState(user); });
   app.post('/api/sim/clock', async req => {
-    requireStaff(await currentUser(req));
+    const user = await currentUser(req);
+    requireStaff(user);
     requireFrozen();
     const { now, advanceMinutes } = parse(SimClockInput, req.body);
     clock.set(now ?? new Date(clock().getTime() + advanceMinutes * 60_000).toISOString());
-    const state = simState({ sweep: await sweep() });
+    const state = await simState(user, { sweep: await sweep() });
     refreshAll(null, 'clock');
     return state;
   });
   app.post('/api/sim/outages', async req => {
-    requireStaff(await currentUser(req));
+    const user = await currentUser(req);
+    requireStaff(user);
     requireFrozen();
-    addOutage(parse(SimOutageInput, req.body));
-    const state = simState({ sweep: await sweep() });
+    const outage = parse(SimOutageInput, req.body);
+    if (!(await regionExists(prisma, user.organizationId, outage.region))) throw badRequest('region: unknown region');
+    addOutage({ ...outage, organizationId: user.organizationId });
+    const state = await simState(user, { sweep: await sweep() });
     refreshAll(null, 'outage');
     return state;
   });
   app.post('/api/sim/reset', async req => {
-    requireStaff(await currentUser(req));
+    const user = await currentUser(req);
+    requireStaff(user);
     requireFrozen();
     clock.reset();
     await seed(prisma); // also clears outages and runs the first sweep
     refreshAll(null, 'reset');
-    return simState();
+    return simState(user);
   });
 
   // Sign-in is rate limited per client address and per account, so guessing demo emails is slow.
@@ -237,12 +244,14 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     for (const check of [loginByIp.hit(req.ip), loginByEmail.hit(email.toLowerCase())]) {
       if (!check.ok) { reply.header('Retry-After', String(check.retryAfterSeconds)); throw tooManyRequests(); }
     }
-    const user = await prisma.user.findUnique({ where: { email: email.toLowerCase() }, include: { agency: true, organization: true } });
+    const user = await prisma.user.findUnique({ where: { email: email.toLowerCase() }, include: { agency: { include: AGENCY_WITH_CALENDAR }, organization: true } });
     if (!user) throw unauthorized('Unknown demo account');
     return { token: await signToken(user, jwtSecret), user: userPublic(user) };
   });
 
   app.get('/api/me', async req => userPublic(await currentUser(req)));
+  // The tenant's branding, regions (with working calendars) and queues: the UI builds its filters from this.
+  app.get('/api/org/config', async req => orgConfig(prisma, (await currentUser(req)).organizationId));
 
   app.get('/api/agents', async req => {
     const user = await currentUser(req);
@@ -259,6 +268,11 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     else if (q.view === 'mine') where.assigneeId = user.id;
     else if (q.view === 'queue') where.status = { notIn: ['RESOLVED', 'CLOSED'] };
     else if (q.view === 'escalations') where.status = 'ESCALATED';
+    if (user.role !== 'REQUESTER') {
+      // Filters take the tenant's own codes; an unknown one is a mistake worth reporting, not an empty list.
+      if (q.queue && !(await queueExists(prisma, user.organizationId, q.queue))) throw badRequest('queue: unknown queue');
+      if (q.region && !(await regionExists(prisma, user.organizationId, q.region))) throw badRequest('region: unknown region');
+    }
     if (q.queue && user.role !== 'REQUESTER') where.queue = q.queue;
     if (q.status) where.status = q.status;
     // Deck view "Intent": a level-1 code (REFUND) matches all its level-2 codes; a full code matches exactly.
@@ -289,7 +303,7 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     if (user.role === 'REQUESTER') agency = user.agency;
     else {
       if (!body.agencyId) throw badRequest('agencyId: required when staff create a ticket');
-      agency = await prisma.agency.findFirst({ where: { id: body.agencyId, organizationId: user.organizationId } });
+      agency = await prisma.agency.findFirst({ where: { id: body.agencyId, organizationId: user.organizationId }, include: AGENCY_WITH_CALENDAR });
       if (!agency) throw badRequest('agencyId: unknown agency');
     }
     const bookingRef = normalizeBookingRef(body.bookingRef) ?? normalizeBookingRef(`${body.title} ${body.description}`) ??
@@ -323,7 +337,7 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
       const priors = bookingCase.tickets.map(t => t.id);
       const repeatCount = priors.length + 1;
       const draft = { priority: body.priority, financePending, dmcPending };
-      const sla = storedSla(computeSla({ now, bookingCase, ticket: draft, tier: agency.tier, region: agency.region, repeatCount }));
+      const sla = storedSla(computeSla({ now, bookingCase, ticket: draft, agency, repeatCount }));
       const ticket = await tx.ticket.create({
         data: {
           bookingCaseId: bookingCase.id, agencyId: agency.id, requesterId: user.role === 'REQUESTER' ? user.id : null,
@@ -417,6 +431,7 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     const ticket = await visibleTicket(prisma, user, id, TICKET_INCLUDE);
     require(user, 'ticket:assign');
     const { queue, assigneeId, reason, expectedVersion } = parse(TransferInput, req.body);
+    if (!(await queueExists(prisma, user.organizationId, queue))) throw badRequest('queue: unknown queue');
     if (expectedVersion != null && expectedVersion !== ticket.version) throw conflict('The ticket changed since you loaded it');
     if (['RESOLVED', 'CLOSED'].includes(ticket.status)) throw conflict(`Cannot transfer a ${ticket.status} ticket`);
     if (queue === ticket.queue && (assigneeId ?? null) === (ticket.assigneeId ?? null)) throw conflict('The ticket is already there');
@@ -440,7 +455,7 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     if ('financePending' in changes && changes.financePending !== ticket.financePending) {
       Object.assign(changes, storedSla(computeSla({ now: clock(), bookingCase: ticket.bookingCase,
         ticket: { priority: ticket.priority, financePending: changes.financePending, dmcPending: ticket.dmcPending },
-        tier: ticket.agency.tier, region: ticket.agency.region, repeatCount: ticket.bookingCase.repeatCount })));
+        agency: ticket.agency, repeatCount: ticket.bookingCase.repeatCount })));
     }
     // Envelope participants are deliberately untouched: recipients survive transfer (deck invariant 1).
     await prisma.$transaction(async tx => {
@@ -476,7 +491,7 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     const dmcPending = input.dmcPending ?? ticket.dmcPending;
     if (financePending === ticket.financePending && dmcPending === ticket.dmcPending) return respond(prisma, user, id);
     const sla = storedSla(computeSla({ now: clock(), bookingCase: ticket.bookingCase, ticket: { priority: ticket.priority, financePending, dmcPending },
-      tier: ticket.agency.tier, region: ticket.agency.region, repeatCount: ticket.bookingCase.repeatCount }));
+      agency: ticket.agency, repeatCount: ticket.bookingCase.repeatCount }));
     await prisma.$transaction(async tx => {
       await bump(tx, ticket, { financePending, dmcPending, ...sla });
       const flag = (name, v) => `${name} ${v ? 'pending' : 'cleared'}`;

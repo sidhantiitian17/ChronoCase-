@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CALENDARS, holidayReserve, closedReason } from './index.mjs';
+import { holidayReserve, closedReason, Calendar } from './index.mjs';
+
+// Test calendars shaped like a tenant's Region rows (the demo tenant's live in apps/api/seed-data).
+const CALENDARS = {
+  MEA: Calendar.parse({ name: 'Gulf', offsetMinutes: 240, weekendDays: [5, 6], holidays: [{ date: '2027-03-10', name: 'Eid al-Fitr', provisional: true }] }),
+  EU: Calendar.parse({ name: 'Europe', offsetMinutes: 60, weekendDays: [0, 6], holidays: [{ date: '2026-12-25', name: 'Christmas Day' }, { date: '2026-12-26', name: 'Boxing Day / St Stephen' }] }),
+};
 
 test('Gulf weekend is Friday and Saturday in UTC+4', () => {
   // 2026-12-17 is a Thursday. 20:00Z Thursday is already Friday 00:00 in Dubai.

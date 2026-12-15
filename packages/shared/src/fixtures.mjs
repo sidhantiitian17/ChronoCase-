@@ -27,3 +27,9 @@ export const FIXTURE = Object.freeze({
   expectedSlackMinutes: 180,
   expectedSla: 'AT_RISK',
 });
+
+/**
+ * @deprecated The demo tenant's queue codes, kept only until the web app reads GET /api/org/config.
+ * Queues are tenant data (apps/api/seed-data); do not add new uses.
+ */
+export const QUEUES = /** @type {const} */ (['TRIAGE', 'MEA_OPS', 'EU_OPS', 'FINANCE', 'ESCALATIONS']);

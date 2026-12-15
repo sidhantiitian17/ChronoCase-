@@ -1,36 +1,11 @@
-// Regional calendars for the slack formula's H_holiday term (deck: ME Fri/Sat, Eid, EU bank holidays).
+// Working-calendar maths for the slack formula's H_holiday term (deck: ME Fri/Sat, Eid, EU bank holidays).
+// The calendars themselves are tenant data (Region rows; see GET /api/org/config), never code.
 // A closed day is a weekend day or a listed holiday in the region's local time. Every minute of the
 // window [now, deadline] that falls on a closed local day is reserved, because the supplier desk is offline.
 // Islamic holiday dates follow moon sighting, so they are marked provisional.
 
 const DAY = 86_400_000;
 const MIN = 60_000;
-
-export const CALENDARS = Object.freeze({
-  MEA: {
-    name: 'Middle East (Gulf)',
-    offsetMinutes: 240, // UTC+4
-    weekendDays: [5, 6], // Friday, Saturday
-    holidays: [
-      { date: '2026-12-02', name: 'UAE National Day' },
-      { date: '2026-12-03', name: 'UAE National Day holiday' },
-      { date: '2027-03-10', name: 'Eid al-Fitr', provisional: true },
-      { date: '2027-03-11', name: 'Eid al-Fitr holiday', provisional: true },
-      { date: '2027-05-16', name: 'Eid al-Adha', provisional: true },
-      { date: '2027-05-17', name: 'Eid al-Adha holiday', provisional: true },
-    ],
-  },
-  EU: {
-    name: 'Europe',
-    offsetMinutes: 60, // CET
-    weekendDays: [0, 6], // Sunday, Saturday
-    holidays: [
-      { date: '2026-12-25', name: 'Christmas Day' },
-      { date: '2026-12-26', name: 'Boxing Day / St Stephen' },
-      { date: '2027-01-01', name: "New Year's Day" },
-    ],
-  },
-});
 
 /** Local calendar date (YYYY-MM-DD) and weekday for a UTC millisecond instant. */
 function localDay(ms, offsetMinutes) {

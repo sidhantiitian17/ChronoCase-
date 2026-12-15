@@ -1,10 +1,19 @@
 // Runtime schemas for every request and response body. Both apps import these.
 import { z } from 'zod';
-import { ROLES, STATUSES, PRIORITIES, SLA_STATES, REGIONS, AGENCY_TIERS, QUEUES, INTENTS,
+import { ROLES, STATUSES, PRIORITIES, SLA_STATES, AGENCY_TIERS, QUEUE_KINDS, INTENTS,
   INTENT_SOURCES, ENVELOPE_KINDS, PARTICIPANT_ROLES, VISIBILITY, EVENT_TYPES } from './enums.mjs';
 
 const iso = z.string().datetime({ offset: true });
 const email = z.string().email();
+/** Region and queue codes are tenant data (GET /api/org/config): upper-case letters, digits and underscores. */
+export const RegionCode = z.string().regex(/^[A-Z][A-Z0-9_]{0,31}$/, 'region code: A-Z, 0-9 and _');
+export const QueueCode = z.string().regex(/^[A-Z][A-Z0-9_]{0,31}$/, 'queue code: A-Z, 0-9 and _');
+export const Holiday = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), name: z.string().min(1).max(120), provisional: z.boolean().optional() });
+/** A working calendar: the SLA reserves every minute of a closed local day (weekend or holiday). */
+export const Calendar = z.object({
+  name: z.string(), offsetMinutes: z.number().int().min(-720).max(840),
+  weekendDays: z.array(z.number().int().min(0).max(6)).max(7), holidays: z.array(Holiday),
+});
 
 export const ERROR_CODES = /** @type {const} */ (['BAD_REQUEST', 'UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND', 'CONFLICT',
   'PAYLOAD_TOO_LARGE', 'UNSUPPORTED_MEDIA_TYPE', 'RATE_LIMITED', 'INTERNAL', 'UNAVAILABLE']);
@@ -23,7 +32,7 @@ export const UserPublic = z.object({
   name: z.string(),
   role: z.enum(ROLES),
   agency: z.object({ id: z.string(), code: z.string(), name: z.string() }).nullable(),
-  region: z.enum(REGIONS).nullable(),
+  region: RegionCode.nullable(),
   // The tenant and its branding, so the UI never hard-codes a customer's name or colours.
   organization: Organization.optional(),
 });
@@ -67,7 +76,7 @@ export const TicketSummary = z.object({
   agency: z.object({ id: z.string(), code: z.string(), name: z.string() }),
   title: z.string(),
   status: z.enum(STATUSES),
-  queue: z.enum(QUEUES),
+  queue: QueueCode,
   priority: z.enum(PRIORITIES),
   assignee: PersonRef.nullable(),
   intent: IntentRef,
@@ -132,7 +141,7 @@ export const AssignInput = z.object({ assigneeId: z.string().nullable(), expecte
 // Transfer moves the ticket to another queue, optionally to a named agent (null leaves it unassigned there).
 // Side-conversation participants never change on transfer.
 export const TransferInput = z.object({
-  queue: z.enum(QUEUES),
+  queue: QueueCode,
   assigneeId: z.string().nullable().optional(),
   reason: z.string().max(500).optional(),
   expectedVersion: z.number().int().optional(),
@@ -158,7 +167,7 @@ export const OpenEnvelopeInput = z.object({
 export const EnvelopeMessageInput = z.object({ body: z.string().min(1).max(5000) });
 
 export const AgentList = z.object({ items: z.array(z.object({
-  id: z.string(), name: z.string(), region: z.enum(REGIONS), onShift: z.boolean(), openLoad: z.number().int(),
+  id: z.string(), name: z.string(), region: RegionCode, onShift: z.boolean(), openLoad: z.number().int(),
 })) });
 
 /** Query views for GET /api/tickets. */
@@ -166,10 +175,10 @@ export const AgentList = z.object({ items: z.array(z.object({
 export const TICKET_VIEWS = ['triage', 'mine', 'queue', 'escalations', 'all'];
 export const TicketQuery = z.object({
   view: z.enum(TICKET_VIEWS).default('queue'),
-  queue: z.enum(QUEUES).optional(),
+  queue: QueueCode.optional(),
   status: z.enum(STATUSES).optional(),
   intent: z.string().regex(/^[A-Z_]+(::[A-Z_]+)?$/).optional(), // L1 (REFUND) or L1::L2
-  region: z.enum(REGIONS).optional(), // the agency's region
+  region: RegionCode.optional(), // the agency's region
   bookingRef: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(500).default(200),
   offset: z.coerce.number().int().min(0).default(0),
@@ -177,20 +186,17 @@ export const TicketQuery = z.object({
 
 // Demo Simulation drawer (deck: simulated availability/holidays). Works only while the API clock is frozen.
 export const SweepResult = z.object({ checked: z.number().int(), slaChanged: z.array(z.number().int()), autoEscalated: z.array(z.number().int()) });
-export const DeskOutage = z.object({ id: z.string(), region: z.enum(REGIONS), name: z.string(), start: iso, end: iso });
+export const DeskOutage = z.object({ id: z.string(), region: RegionCode, name: z.string(), start: iso, end: iso });
 export const SimState = z.object({
   now: iso,
   frozen: z.boolean(),
   outages: z.array(DeskOutage),
-  calendars: z.record(z.string(), z.object({
-    name: z.string(), offsetMinutes: z.number().int(), weekendDays: z.array(z.number().int()),
-    holidays: z.array(z.object({ date: z.string(), name: z.string(), provisional: z.boolean().optional() })),
-  })),
+  calendars: z.record(z.string(), Calendar), // the tenant's calendars, keyed by region code
   sweep: SweepResult.optional(),
 });
 export const SimClockInput = z.object({ now: iso.optional(), advanceMinutes: z.number().int().min(-10080).max(10080).optional() })
   .refine(v => (v.now === undefined) !== (v.advanceMinutes === undefined), 'give exactly one of now or advanceMinutes');
-export const SimOutageInput = z.object({ region: z.enum(REGIONS), name: z.string().min(1).max(120), start: iso, end: iso })
+export const SimOutageInput = z.object({ region: RegionCode, name: z.string().min(1).max(120), start: iso, end: iso })
   .refine(v => Date.parse(v.end) > Date.parse(v.start), 'end must be after start');
 
 // ---- Live updates (GET /api/events, Server-Sent Events) -------------------------------------
@@ -199,8 +205,17 @@ export const EventsTicket = z.object({ ticket: z.string(), expiresInSeconds: z.n
 /** One SSE message. ticket.changed: refetch that ticket and the lists. refresh: refetch everything (demo clock, reset, outage). */
 export const LiveEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('ticket.changed'), id: z.number().int(), at: iso, ticketId: z.number().int(), agencyId: z.string(),
-    version: z.number().int(), status: z.enum(STATUSES), queue: z.enum(QUEUES), slaState: z.enum(SLA_STATES),
+    version: z.number().int(), status: z.enum(STATUSES), queue: QueueCode, slaState: z.enum(SLA_STATES),
     reason: z.string() }),
   z.object({ type: z.literal('refresh'), id: z.number().int(), at: iso, reason: z.string() }),
 ]);
+// ---- Tenant configuration (GET /api/org/config) ---------------------------------------------
+export const RegionConfig = Calendar.extend({ code: RegionCode });
+export const QueueConfig = z.object({ code: QueueCode, name: z.string(), kind: z.enum(QUEUE_KINDS) });
+export const OrgConfig = z.object({
+  organization: Organization,
+  regions: z.array(RegionConfig),
+  queues: z.array(QueueConfig), // in display order; SYSTEM queues are always present
+});
+
 export const Readiness = z.object({ ok: z.boolean(), checks: z.object({ database: z.boolean(), shuttingDown: z.boolean() }) });

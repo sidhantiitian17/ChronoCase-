@@ -24,6 +24,7 @@ export const API = Object.freeze({
   slaSweep: { method: 'POST', path: '/api/ops/sla-sweep' }, // -> SweepResult (staff; the server also sweeps every minute)
   agents: { method: 'GET', path: '/api/agents' }, // -> AgentList (staff only)
   health: { method: 'GET', path: '/api/health' }, // liveness: the process is up
+  orgConfig: { method: 'GET', path: '/api/org/config' }, // -> OrgConfig (the tenant's branding, regions with calendars, and queues)
   ready: { method: 'GET', path: '/api/ready' }, // -> Readiness (503 while the database is unreachable or the server is stopping)
   eventsTicket: { method: 'POST', path: '/api/events/ticket' }, // -> EventsTicket (60 s token for EventSource)
   events: { method: 'GET', path: '/api/events' }, // text/event-stream of LiveEvent; ?ticket= or Authorization header

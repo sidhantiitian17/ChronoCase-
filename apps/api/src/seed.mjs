@@ -1,16 +1,27 @@
 // Seed data for demos and tests. Covers the A+D fixture agreed with the web app and the problem
 // statement's seed asks: 3 agencies, at-risk and breached tickets, a transferred ticket with an active
 // supplier conversation, and items already in the Escalation Manager queue.
+import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { PrismaClient } from '@prisma/client';
 import { FIXTURE } from '@chronocase/shared';
-import { computeSla, storedSla } from './sla.mjs';
+import { computeSla, storedSla, AGENCY_WITH_CALENDAR } from './sla.mjs';
+import { upsertTenant } from './tenant.mjs';
 import { routingAddress } from './present.mjs';
 import { resetSimulation } from './simulation.mjs';
 import { sweepSla, refreshQscores } from './sweep.mjs';
 
 const NOW = new Date(FIXTURE.now);
-export const DEMO_ORG = Object.freeze({ id: 'org_tbo', slug: 'tbo', name: 'TBO.com', productName: 'ChronoCase' });
+// The demo tenant's configuration is a data file: branding, regions with calendars, queues, routing table.
+const TENANT_FILE = new URL('../seed-data/demo-tenant.json', import.meta.url);
+export function loadTenantFile(url = TENANT_FILE) {
+  const config = JSON.parse(readFileSync(url, 'utf8'));
+  const routingRules = config.routingRulesFile ? JSON.parse(readFileSync(new URL(config.routingRulesFile, url), 'utf8')) : null;
+  return { ...config, routingRules };
+}
+const DEMO_TENANT = loadTenantFile();
+export const DEMO_ORG = Object.freeze({ id: DEMO_TENANT.organization.id, slug: DEMO_TENANT.organization.slug,
+  name: DEMO_TENANT.organization.name, productName: DEMO_TENANT.organization.branding.productName });
 const at = minutes => new Date(NOW.getTime() + minutes * 60_000);
 
 export async function seed(prisma) {
@@ -18,16 +29,17 @@ export async function seed(prisma) {
   await prisma.$transaction([
     prisma.caseEvent.deleteMany(), prisma.envelopeMessage.deleteMany(), prisma.envelopeParticipant.deleteMany(),
     prisma.envelopeChannel.deleteMany(), prisma.ticketComment.deleteMany(), prisma.ticket.deleteMany(),
-    prisma.bookingCase.deleteMany(), prisma.user.deleteMany(), prisma.agency.deleteMany(), prisma.organization.deleteMany(),
+    prisma.bookingCase.deleteMany(), prisma.user.deleteMany(), prisma.agency.deleteMany(), prisma.queue.deleteMany(),
+    prisma.region.deleteMany(), prisma.organization.deleteMany(),
   ]);
 
   // The demo tenant. Customer names, branding, agencies and staff are data, never code.
-  const org = await prisma.organization.create({ data: { id: DEMO_ORG.id, slug: DEMO_ORG.slug, name: DEMO_ORG.name, productName: DEMO_ORG.productName } });
+  const org = await upsertTenant(prisma, DEMO_TENANT);
 
   const agencies = {};
   for (const [code, a] of Object.entries(FIXTURE.agencies)) {
     // Stable ids so tokens and the web app survive a demo reset (POST /api/sim/reset).
-    agencies[code] = await prisma.agency.create({ data: { id: `agency_${code.toLowerCase()}`, organizationId: org.id, code, name: a.name, region: a.region, tier: a.tier } });
+    agencies[code] = await prisma.agency.create({ data: { id: `agency_${code.toLowerCase()}`, organizationId: org.id, code, name: a.name, region: a.region, tier: a.tier }, include: AGENCY_WITH_CALENDAR });
   }
   const user = data => prisma.user.create({ data: { id: `user_${data.email.split('@')[0].replace(/[^a-z0-9]+/gi, '_').toLowerCase()}`, organizationId: org.id, skills: [], ...data } });
   const u = {
@@ -52,7 +64,7 @@ export async function seed(prisma) {
     requester, createdMinutes = -60, financePending = false, rule = null, events = [] }) {
     const bc = await bookingCase(agency, ref, dates);
     const repeatCount = (await prisma.ticket.count({ where: { bookingCaseId: bc.id } })) + 1;
-    const sla = storedSla(computeSla({ now: NOW, bookingCase: bc, ticket: { priority, financePending, dmcPending: false }, tier: agencies[agency].tier, region: agencies[agency].region, repeatCount }));
+    const sla = storedSla(computeSla({ now: NOW, bookingCase: bc, ticket: { priority, financePending, dmcPending: false }, agency: agencies[agency], repeatCount }));
     const createdAt = at(createdMinutes);
     const row = await prisma.ticket.create({
       data: {

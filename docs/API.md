@@ -35,6 +35,29 @@ organization, so two organizations can both have a DXB agency.
 `{ id, slug, name, branding: { productName, logoUrl, primaryColor, accentColor } }`. The web app
 can take the product name, logo and colours from there instead of hard-coding them.
 
+### Tenant configuration: regions, calendars, queues, routing
+
+Nothing customer-specific is in code. Each organization owns, as data:
+
+- **Regions** with a working calendar: `code`, `name`, `offsetMinutes` (local UTC offset), `weekendDays`
+  (0 = Sunday) and `holidays` `[{ date: "YYYY-MM-DD", name, provisional? }]`. An agency's `region` and
+  an agent's `region` are codes from this list, and the SLA's holiday reserve reads the agency region's
+  calendar.
+- **Queues**: `code`, `name`, `kind`. `SYSTEM` queues (`TRIAGE`, `FINANCE`, `ESCALATIONS`) drive the
+  workflow and every organization has them; `TEAM` queues are its own (the demo has `MEA_OPS`, `EU_OPS`).
+- **Routing table**: a GoRules JDM decision (inputs `agentsOnShift`, `region`, `priority`; outputs
+  `queue`, `ruleId`, `why`). Without one, new tickets go to `TRIAGE` (rule `R-DEFAULT`); a table that
+  names a queue the organization lacks sends the ticket to `TRIAGE` too.
+
+`GET /api/org/config` (any signed-in user) returns `{ organization, regions, queues }` (`OrgConfig` in
+`packages/shared`), queues in display order. Build region and queue pickers from it. Region and queue
+codes are upper-case letters, digits and `_`. A transfer to, a list filter on, or a simulated outage in a
+code the organization doesn't have answers 400 (`queue: unknown queue`, `region: unknown region`).
+
+The demo tenant is `apps/api/seed-data/demo-tenant.json`. To add or update a tenant, write a file in
+the same format and run `npm run tenant:apply -- path/to/tenant.json` in `apps/api` (it validates the
+file and the routing table before writing; users and agencies are not touched).
+
 ## Errors
 
 `{ "error": { "code", "message", "requestId" } }`. Codes: 400 `BAD_REQUEST` (invalid input or JSON),
@@ -81,6 +104,7 @@ transition that isn't allowed), 413 `PAYLOAD_TOO_LARGE` (bodies are capped at 25
 | Method and path | Who | What |
 |---|---|---|
 | `POST /api/auth/login`, `GET /api/me` | anyone | demo sign-in (rate limited), current user with organization and branding |
+| `GET /api/org/config` | signed in | the organization's branding, regions with calendars, and queues |
 | `GET /api/health`, `GET /api/ready` | anyone | liveness; readiness (database reachable, not stopping) |
 | `POST /api/events/ticket`, `GET /api/events` | signed in | live updates over Server-Sent Events (see above) |
 | `GET /api/tickets?view=triage\|mine\|queue\|escalations\|all` | signed in | lists, highest Q-score first; requesters always get only their agency. Filters: `queue`, `status`, `region`, `intent` (L1 or L1::L2), `bookingRef` (linked-case view). Paged: `limit` (1 to 500, default 200) and `offset`; the reply has `total` and `nextOffset` (null on the last page) |

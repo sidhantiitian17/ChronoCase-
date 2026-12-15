@@ -1,0 +1,106 @@
+{
+  "$comment": "The demo tenant. Everything customer-specific (name, branding, regions and their working calendars, team queues, routing table) is data here; the product code knows none of it. Copy this file to onboard another tenant. routingRulesFile is relative to this file.",
+  "organization": {
+    "id": "org_tbo",
+    "slug": "tbo",
+    "name": "TBO.com",
+    "branding": {
+      "productName": "ChronoCase",
+      "logoUrl": null,
+      "primaryColor": "#1F4E79",
+      "accentColor": "#E07A1F"
+    }
+  },
+  "regions": [
+    {
+      "code": "MEA",
+      "name": "Middle East (Gulf)",
+      "offsetMinutes": 240,
+      "weekendDays": [
+        5,
+        6
+      ],
+      "holidays": [
+        {
+          "date": "2026-12-02",
+          "name": "UAE National Day"
+        },
+        {
+          "date": "2026-12-03",
+          "name": "UAE National Day holiday"
+        },
+        {
+          "date": "2027-03-10",
+          "name": "Eid al-Fitr",
+          "provisional": true
+        },
+        {
+          "date": "2027-03-11",
+          "name": "Eid al-Fitr holiday",
+          "provisional": true
+        },
+        {
+          "date": "2027-05-16",
+          "name": "Eid al-Adha",
+          "provisional": true
+        },
+        {
+          "date": "2027-05-17",
+          "name": "Eid al-Adha holiday",
+          "provisional": true
+        }
+      ]
+    },
+    {
+      "code": "EU",
+      "name": "Europe",
+      "offsetMinutes": 60,
+      "weekendDays": [
+        0,
+        6
+      ],
+      "holidays": [
+        {
+          "date": "2026-12-25",
+          "name": "Christmas Day"
+        },
+        {
+          "date": "2026-12-26",
+          "name": "Boxing Day / St Stephen"
+        },
+        {
+          "date": "2027-01-01",
+          "name": "New Year's Day"
+        }
+      ]
+    }
+  ],
+  "queues": [
+    {
+      "code": "TRIAGE",
+      "name": "Triage",
+      "kind": "SYSTEM"
+    },
+    {
+      "code": "MEA_OPS",
+      "name": "MEA Ops",
+      "kind": "TEAM"
+    },
+    {
+      "code": "EU_OPS",
+      "name": "EU Ops",
+      "kind": "TEAM"
+    },
+    {
+      "code": "FINANCE",
+      "name": "Finance",
+      "kind": "SYSTEM"
+    },
+    {
+      "code": "ESCALATIONS",
+      "name": "Escalations",
+      "kind": "SYSTEM"
+    }
+  ],
+  "routingRulesFile": "../../../rules/routing_jdm.json"
+}

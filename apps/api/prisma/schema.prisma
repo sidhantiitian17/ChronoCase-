@@ -15,11 +15,6 @@ enum Role {
   LEAD
 }
 
-enum Region {
-  MEA
-  EU
-}
-
 enum Tier {
   PLATINUM
   GOLD
@@ -49,12 +44,9 @@ enum SlaState {
   BREACHED
 }
 
-enum Queue {
-  TRIAGE
-  MEA_OPS
-  EU_OPS
-  FINANCE
-  ESCALATIONS
+enum QueueKind {
+  SYSTEM // workflow queues every tenant has: TRIAGE, FINANCE, ESCALATIONS
+  TEAM // the tenant's own working queues, e.g. one per region or desk
 }
 
 enum IntentSource {
@@ -88,9 +80,43 @@ model Organization {
   logoUrl      String?
   primaryColor String   @default("#1F4E79")
   accentColor  String   @default("#E07A1F")
+  /// The tenant's routing decision table (GoRules JDM). Null routes every new ticket to TRIAGE.
+  routingRules Json?
   createdAt    DateTime @default(now())
   agencies     Agency[]
   users        User[]
+  regions      Region[]
+  queues       Queue[]
+}
+
+/// A tenant's operating region and its working calendar: local offset, weekend days and holidays.
+/// The SLA's holiday reserve reads this, so calendars are data, not code.
+model Region {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  code           String
+  name           String
+  offsetMinutes  Int
+  weekendDays    Int[]
+  /// [{ date: "YYYY-MM-DD", name, provisional? }]
+  holidays       Json         @default("[]")
+  agencies       Agency[]
+
+  @@unique([organizationId, code])
+}
+
+/// A tenant's queues. SYSTEM queues drive the workflow; TEAM queues are the tenant's own.
+model Queue {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  code           String
+  name           String
+  kind           QueueKind    @default(TEAM)
+  sortOrder      Int          @default(0)
+
+  @@unique([organizationId, code])
 }
 
 model Agency {
@@ -99,7 +125,8 @@ model Agency {
   organization   Organization  @relation(fields: [organizationId], references: [id])
   code           String
   name           String
-  region         Region
+  region         String
+  regionRef      Region        @relation(fields: [organizationId, region], references: [organizationId, code])
   tier           Tier
   createdAt      DateTime      @default(now())
   users          User[]
@@ -119,7 +146,7 @@ model User {
   role           Role
   agencyId       String?
   agency         Agency?         @relation(fields: [agencyId], references: [id])
-  region         Region?
+  region         String? // a Region code in the user's organization
   skills         String[]
   shiftStart     Int? // UTC hour the shift starts, inclusive
   shiftEnd       Int? // UTC hour the shift ends, exclusive
@@ -158,7 +185,7 @@ model Ticket {
   description        String            @default("")
   status             Status            @default(NEW)
   priority           Priority          @default(NORMAL)
-  queue              Queue             @default(TRIAGE)
+  queue              String            @default("TRIAGE") // a Queue code in the ticket's organization
   assigneeId         String?
   assignee           User?             @relation("assignee", fields: [assigneeId], references: [id])
   intent             String
