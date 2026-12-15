@@ -53,7 +53,10 @@ test('ticket links and digest are staff-only and agency-scoped', async () => {
 });
 
 test('bulk seed + themes: XML LCD hold race is the top theme, +180% week over week, bug linked', async () => {
+  const seqBefore = await ctx.prisma.$queryRawUnsafe(`SELECT last_value::int AS v, is_called FROM "Ticket_id_seq"`);
   const r = await seedBulk({ count: 55_000, now: new Date(FIXTURE.now), log: () => {} });
+  const seqAfter = await ctx.prisma.$queryRawUnsafe(`SELECT last_value::int AS v, is_called FROM "Ticket_id_seq"`);
+  assert.deepEqual(seqAfter, seqBefore, 'bulk seed leaves the demo id sequence alone (next contact is still 77419)');
   assert.equal(r.inserted, 55_000);
   const t = await ctx.call('vikram', 'GET', '/api/insights/themes', { status: 200, schema: ThemesReport });
   const race = t.body.themes.find(x => x.bug?.id === 'PROD-BUG-409');

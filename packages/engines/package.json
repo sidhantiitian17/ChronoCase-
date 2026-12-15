@@ -9,7 +9,8 @@
     "./plugin": "./src/plugin.mjs"
   },
   "scripts": {
-    "test": "node --test src/*.test.mjs",
+    "test": "CHRONOCASE_EMBEDDER=hash node --test src/*.test.mjs",
+    "test:api": "CHRONOCASE_EMBEDDER=hash node --test --test-concurrency=1 test/*.test.mjs",
     "seed:55k": "node scripts/seed-55k.mjs",
     "archive": "python3 scripts/archive_parquet.py",
     "model:download": "node scripts/download-model.mjs"
