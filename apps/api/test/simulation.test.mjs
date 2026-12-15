@@ -3,7 +3,10 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { FIXTURE, TicketDetail, SimState, SweepResult } from '@chronocase/shared';
+import { randomBytes } from 'node:crypto';
 import { setup } from './helpers.mjs';
+import { buildApp } from '../src/app.mjs';
+import { makeClock } from '../src/clock.mjs';
 
 let h;
 before(async () => { h = await setup(); });
@@ -42,7 +45,7 @@ test('journey D: calendar reserve, AT_RISK, then auto-escalation as the clock mo
 });
 
 test('a simulated EU desk outage reserves slack; reset restores the seed', async () => {
-  await h.call('elena', 'POST', '/api/sim/reset', { status: 200, schema: SimState }); // back to the fixture time
+  await h.call('vikram', 'POST', '/api/sim/reset', { status: 200, schema: SimState }); // back to the fixture time
   const before = await h.call('elena', 'GET', '/api/tickets/88110', { status: 200, schema: TicketDetail });
   // 88110's deadline is Saturday 08:00Z; the EU weekend already covers its last 9h. A 3h Friday outage adds 180 min.
   const hoursBefore = h => new Date(Date.parse(before.body.sla.deadline) - h * 3600_000).toISOString();
@@ -57,9 +60,27 @@ test('a simulated EU desk outage reserves slack; reset restores the seed', async
   await h.call('lon', 'POST', '/api/sim/clock', { status: 403, body: { advanceMinutes: 5 } });
   await h.call('elena', 'POST', '/api/sim/clock', { status: 400, body: { advanceMinutes: 5, now: FIXTURE.now } });
   await h.call('elena', 'POST', '/api/sim/clock', { status: 200, schema: SimState, body: { advanceMinutes: 90 } });
-  const reset = await h.call('elena', 'POST', '/api/sim/reset', { status: 200, schema: SimState });
+  await h.call('elena', 'POST', '/api/sim/reset', { status: 403 }); // reseeds everything: the Lead's alone
+  const reset = await h.call('vikram', 'POST', '/api/sim/reset', { status: 200, schema: SimState });
   assert.equal(reset.body.now, FIXTURE.now);
   assert.deepEqual(reset.body.outages, []);
   const restored = await h.call('elena', 'GET', '/api/tickets/88110', { status: 200, schema: TicketDetail });
   assert.equal(restored.body.sla.slackMinutes, before.body.sla.slackMinutes);
+});
+
+test('with simulation off (the production default) nobody can move the clock, add outages or reset', async () => {
+  const app = await buildApp({ prisma: h.prisma, clock: makeClock(FIXTURE.now), jwtSecret: randomBytes(32).toString('hex') });
+  try {
+    const token = (await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: FIXTURE.users.vikram } })).json().token;
+    const call = (url, payload) => app.inject({ method: 'POST', url, payload, headers: { authorization: `Bearer ${token}` } });
+    for (const [url, payload] of [['/api/sim/clock', { advanceMinutes: 5 }], ['/api/sim/reset', {}],
+      ['/api/sim/outages', { region: 'EU', name: 'x', start: '2026-12-17T08:00:00Z', end: '2026-12-17T09:00:00Z' }]]) {
+      const res = await call(url, payload);
+      assert.equal(res.statusCode, 403, `${url}: ${res.body}`);
+    }
+    const state = await app.inject({ method: 'GET', url: '/api/sim', headers: { authorization: `Bearer ${token}` } });
+    assert.deepEqual(SimState.parse(state.json()).controls, { enabled: false, reset: true });
+  } finally {
+    await app.close();
+  }
 });

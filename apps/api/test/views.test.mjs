@@ -66,3 +66,11 @@ test('lists are paged by Q-score with a full total, and pages never overlap', as
   await h.call('elena', 'GET', '/api/tickets?view=all&limit=501', { status: 400 });
   await h.call('elena', 'GET', '/api/tickets?view=all&offset=-1', { status: 400 });
 });
+
+test('a status filter narrows a view and never widens it', async () => {
+  const escalated = await list('elena', 'view=escalations');
+  assert.ok(escalated.length > 0, 'seed has escalations');
+  assert.deepEqual(await list('elena', 'view=escalations&status=OPEN'), [], 'escalations + OPEN is empty, not every OPEN ticket');
+  assert.equal((await list('elena', 'view=escalations&status=ESCALATED')).length, escalated.length);
+  for (const t of await list('elena', 'view=triage&status=CLOSED')) assert.fail(`triage showed closed ${t.id}`);
+});

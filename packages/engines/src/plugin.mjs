@@ -10,6 +10,7 @@ import { classifyIntent } from './intent.mjs';
 import { resolveContact } from './resolver.mjs';
 import { themes, digest } from './insights.mjs';
 import { streamTicketsCsv } from './export.mjs';
+import { VersionedCache } from './cache.mjs';
 
 class EngineError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code; }
@@ -53,6 +54,7 @@ export async function resolveForCreate(prisma, { agencyId, bookingRef, title, de
 }
 
 export async function registerEngines(app, { prisma, clock = () => new Date(), jwtSecret, authenticate } = {}) {
+  const themesCache = new VersionedCache({ max: 64, ttlMs: 10 * 60_000 });
   // Same rule as apps/api: no built-in fallback secret. Pass the API's JWT_SECRET, or its own authenticate(req).
   if (!authenticate && (!jwtSecret || jwtSecret.length < 32)) throw new Error('registerEngines needs authenticate(req) or a JWT_SECRET of at least 32 characters');
   const key = authenticate ? null : new TextEncoder().encode(jwtSecret);
@@ -160,14 +162,22 @@ export async function registerEngines(app, { prisma, clock = () => new Date(), j
     const user = await currentUser(req);
     need(user, 'report:read');
     const q = parse(ThemesQuery, req.query);
-    const end = q.weekEnding ? new Date(q.weekEnding) : clock();
-    const rows = await prisma.ticket.findMany({
-      where: { createdAt: { gt: new Date(end.getTime() - 14 * DAY_MS), lte: end },
-        ...(user.organizationId && { agency: { organizationId: user.organizationId } }) },
-      select: { id: true, title: true, description: true, intent: true, createdAt: true, bookingCase: { select: { bookingRef: true } } },
+    // Without weekEnding the window ends at the current minute, so repeat views can share one cached result.
+    const end = q.weekEnding ? new Date(q.weekEnding) : new Date(Math.floor(clock().getTime() / 60_000) * 60_000);
+    const where = { createdAt: { gt: new Date(end.getTime() - 14 * DAY_MS), lte: end },
+      ...(user.organizationId && { agency: { organizationId: user.organizationId } }) };
+    // The version changes whenever a ticket in the window is added, removed or edited.
+    const v = await prisma.ticket.aggregate({ where, _count: { _all: true }, _max: { updatedAt: true } });
+    const key = [user.organizationId ?? '-', end.toISOString(), q.limit ?? '-'].join('|');
+    const version = `${v._count._all}|${v._max.updatedAt?.toISOString() ?? '-'}`;
+    return themesCache.get(key, version, async () => {
+      const rows = await prisma.ticket.findMany({
+        where,
+        select: { id: true, title: true, description: true, intent: true, createdAt: true, bookingCase: { select: { bookingRef: true } } },
+      });
+      return themes(rows.map(r => ({ id: r.id, title: r.title, description: r.description, intentCode: r.intent,
+        createdAt: r.createdAt.toISOString(), bookingRef: r.bookingCase.bookingRef })), { now: end, limit: q.limit });
     });
-    return themes(rows.map(r => ({ id: r.id, title: r.title, description: r.description, intentCode: r.intent,
-      createdAt: r.createdAt.toISOString(), bookingRef: r.bookingCase.bookingRef })), { now: end, limit: q.limit });
   }));
 
   app.get('/api/export/tickets.csv', wrap(async (req, reply) => {

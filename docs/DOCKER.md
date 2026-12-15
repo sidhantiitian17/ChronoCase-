@@ -40,6 +40,10 @@ To wipe the PostgreSQL volume and re-seed from scratch on the next `up`:
 docker compose down -v
 ```
 
+## Demo simulation drawer
+
+`docker-compose.yml` sets `CHRONOCASE_SIM=1`, so the drawer can move the frozen demo clock and add desk outages, and a Lead (Vikram) can reset the demo data. For any deployment that holds real data, set `CHRONOCASE_SIM=0` in `.env`: the drawer then shows read-only and every write answers 403.
+
 ## Optional: 55K bulk seed and FastEmbed
 
 - **55,000 synthetic tickets:** set `SEED_BULK=1` in `.env` before the first boot (or after `docker compose down -v`). `packages/engines/scripts/seed-55k.mjs` only runs when the database was empty.
