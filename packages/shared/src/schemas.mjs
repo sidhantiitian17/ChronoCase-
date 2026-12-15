@@ -152,12 +152,14 @@ export const AgentList = z.object({ items: z.array(z.object({
 })) });
 
 /** Query views for GET /api/tickets. */
-export const TICKET_VIEWS = ['mine', 'queue', 'escalations', 'all'];
+// Problem statement MVP-2 views: triage (unassigned) · my queue · by region · by intent · linked case.
+export const TICKET_VIEWS = ['triage', 'mine', 'queue', 'escalations', 'all'];
 export const TicketQuery = z.object({
   view: z.enum(TICKET_VIEWS).default('queue'),
   queue: z.enum(QUEUES).optional(),
   status: z.enum(STATUSES).optional(),
   intent: z.string().regex(/^[A-Z_]+(::[A-Z_]+)?$/).optional(), // L1 (REFUND) or L1::L2
+  region: z.enum(REGIONS).optional(), // the agency's region
   bookingRef: z.string().optional(),
 });
 

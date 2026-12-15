@@ -134,12 +134,14 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     const q = parse(TicketQuery, req.query);
     const where = {};
     if (user.role === 'REQUESTER') where.agencyId = user.agencyId;
+    else if (q.view === 'triage') { where.assigneeId = null; where.status = { notIn: ['ESCALATED', 'RESOLVED', 'CLOSED'] }; }
     else if (q.view === 'mine') where.assigneeId = user.id;
     else if (q.view === 'queue') where.status = { notIn: ['RESOLVED', 'CLOSED'] };
     else if (q.view === 'escalations') where.status = 'ESCALATED';
     if (q.queue && user.role !== 'REQUESTER') where.queue = q.queue;
     if (q.status) where.status = q.status;
     // Deck view "Intent": a level-1 code (REFUND) matches all its level-2 codes; a full code matches exactly.
+    if (q.region && user.role !== 'REQUESTER') where.agency = { region: q.region };
     if (q.intent && user.role !== 'REQUESTER') where.intent = q.intent.includes('::') ? q.intent : { startsWith: q.intent + '::' };
     if (q.bookingRef) where.bookingCase = { bookingRef: normalizeBookingRef(q.bookingRef) ?? q.bookingRef.trim().toUpperCase() };
     const rows = await prisma.ticket.findMany({ where, include: TICKET_INCLUDE });

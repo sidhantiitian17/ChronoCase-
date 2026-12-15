@@ -122,6 +122,14 @@ export async function seed(prisma) {
     events: [opened, { type: 'ESCALATED', visibility: 'PUBLIC', message: 'Escalated to the Escalation Manager queue', actor: u.tariq },
       { type: 'CLAIMED', visibility: 'PUBLIC', message: 'Claimed by Priya Nair', actor: u.priya }] });
 
+  // Triage (unassigned): contacts that arrived before any agent in the agency's region was on shift (R-100).
+  await ticket({ id: 90216, agency: 'RUH', ref: 'TBOH-90216', dates: { lcd: at(3 * 1440), checkIn: at(6 * 1440) }, title: 'Guest name correction',
+    intent: 'AMENDMENT::NAME_CHANGE', status: 'NEW', queue: 'TRIAGE', requester: u.ruh, createdMinutes: -330,
+    rule: ['R-100', "R-100: no agent on shift in the agency's region; MEA region, 0 agent(s) on shift; NORMAL priority -> TRIAGE, unassigned"] });
+  await ticket({ id: 90217, agency: 'LON', ref: 'TBOH-90217', dates: { lcd: at(4 * 1440), checkIn: at(9 * 1440) }, title: 'Hotel rate differs from portal after sync',
+    intent: 'TECH_ISSUE::XML_SYNC', status: 'NEW', queue: 'TRIAGE', requester: u.lon, createdMinutes: -75,
+    rule: ['R-100', "R-100: no agent on shift in the agency's region; EU region, 0 agent(s) on shift; NORMAL priority -> TRIAGE, unassigned"] });
+
   // The next ticket created is #77419, the third contact in journey A.
   await prisma.$executeRawUnsafe(`SELECT setval(pg_get_serial_sequence('"Ticket"', 'id'), 77418)`);
   // Bring the seeded data in line with the SLA rules at the fixture time (breaches auto-escalate).
