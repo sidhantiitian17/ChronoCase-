@@ -1,10 +1,13 @@
 // Bulk seed: 55,000 synthetic tickets on top of the demo seed, to prove the uncapped export and to give
 // Insights a real week-over-week signal. Loads with COPY FROM STDIN, so it takes seconds, not minutes.
 //
-//   DATABASE_URL=... node packages/engines/scripts/seed-55k.mjs [--count 55000] [--now 2026-12-17T08:00:00Z]
+//   DATABASE_URL=... node packages/engines/scripts/seed-55k.mjs [--org tbo] [--count 55000] [--now 2026-12-17T08:00:00Z]
 //
-// Run apps/api's seed first (agencies and users come from it). Bulk rows use ids from 200001 and are
-// replaced on every run, so the demo seed and its next ticket id (77419) are never touched. Everything is synthetic.
+// Run apps/api's seed first (organisations, agencies and users come from it). Bulk rows belong to one
+// organisation (--org, by slug, default 'tbo'): only that org's agencies and agents are used, so bulk
+// tickets never mix tenants. Bulk rows use ids from 200001 and are replaced on every run, so the demo seed
+// and its next ticket id (77419) are never touched. The bulk range holds one org at a time: seeding a
+// different org refuses rather than deleting another tenant's rows. Everything is synthetic.
 import pg from 'pg';
 import copyStreams from 'pg-copy-streams';
 import { Readable } from 'node:stream';
@@ -13,6 +16,7 @@ import { FIXTURE, slackMinutes, slaState, qscore } from '@chronocase/shared';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc), []));
 const COUNT = Number(args.count ?? 55_000);
+const ORG = args.org ?? 'tbo';
 const NOW = new Date(args.now ?? process.env.CLOCK_NOW ?? FIXTURE.now);
 const FIRST_ID = 200_001;
 const DAY = 86_400_000;
@@ -85,14 +89,20 @@ async function copyRows(client, sql, rows) {
   await pipeline(Readable.from(rows, { objectMode: false }), client.query(copyStreams.from(sql)));
 }
 
-export async function seedBulk({ connectionString = process.env.DATABASE_URL, count = COUNT, now = NOW, log = console.log } = {}) {
+export async function seedBulk({ connectionString = process.env.DATABASE_URL, org = ORG, count = COUNT, now = NOW, log = console.log } = {}) {
   const client = new pg.Client({ connectionString });
   await client.connect();
   const started = Date.now();
   try {
-    const { rows: agencies } = await client.query('SELECT id, code, region, tier FROM "Agency" ORDER BY code');
-    if (!agencies.length) throw new Error('No agencies: run the apps/api seed first');
-    const { rows: agents } = await client.query(`SELECT id, region FROM "User" WHERE role = 'AGENT'`);
+    const { rows: [organization] } = await client.query('SELECT id FROM "Organization" WHERE slug = $1', [org]);
+    if (!organization) throw new Error(`No organisation with slug '${org}': run the apps/api seed first, or pass --org <slug>`);
+    const { rows: agencies } = await client.query('SELECT id, code, region, tier FROM "Agency" WHERE "organizationId" = $1 ORDER BY code', [organization.id]);
+    if (!agencies.length) throw new Error(`Organisation '${org}' has no agencies: run the apps/api seed first`);
+    const { rows: agents } = await client.query(`SELECT id, region FROM "User" WHERE role = 'AGENT' AND "organizationId" = $1`, [organization.id]);
+    const { rows: [foreign] } = await client.query(
+      `SELECT COUNT(*)::int AS n FROM "BookingCase" bc JOIN "Agency" a ON a.id = bc."agencyId"
+        WHERE bc.id LIKE 'bulk_%' AND a."organizationId" <> $1`, [organization.id]);
+    if (foreign.n) throw new Error(`The bulk range already holds ${foreign.n} booking cases of another organisation; refusing to replace them`);
 
     await client.query('BEGIN');
     await client.query(`DELETE FROM "CaseEvent" WHERE "ticketId" >= $1`, [FIRST_ID]);
@@ -169,7 +179,7 @@ export async function seedBulk({ connectionString = process.env.DATABASE_URL, co
     // id 77419. Live creation stays below the bulk range unless more than 120K tickets are created.
     await client.query('COMMIT');
     const { rows: [{ n }] } = await client.query('SELECT COUNT(*)::int AS n FROM "Ticket"');
-    log(`Seeded ${count} bulk tickets on ${usedCases.length} booking cases in ${Date.now() - started} ms; ${n} tickets in total.`);
+    log(`Seeded ${count} bulk tickets for org '${org}' on ${usedCases.length} booking cases in ${Date.now() - started} ms; ${n} tickets in total.`);
     return { inserted: count, cases: usedCases.length, total: n };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
