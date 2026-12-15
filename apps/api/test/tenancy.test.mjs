@@ -2,8 +2,31 @@
 // and the demo tenant sees none of its data, whatever ids or filters either side sends.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { TicketList, TicketDetail, UserPublic } from '@chronocase/shared';
+import { TicketList, TicketDetail, UserPublic, OrgConfig, SimState } from '@chronocase/shared';
 import { setup } from './helpers.mjs';
+import { upsertTenant } from '../src/tenant.mjs';
+
+// A second customer with nothing in common with the demo tenant but the database: its own region code,
+// calendar, team queue and routing table. Nothing about it exists in code.
+const ACME_TENANT = {
+  organization: { id: 'org_acme', slug: 'acme', name: 'Acme Travel',
+    branding: { productName: 'Acme Desk', logoUrl: null, primaryColor: '#123456', accentColor: '#654321' } },
+  regions: [{ code: 'GULF', name: 'Gulf desk', offsetMinutes: 180, weekendDays: [5], holidays: [{ date: '2026-12-18', name: 'Acme founders day' }] }],
+  queues: [{ code: 'TRIAGE', name: 'Inbox', kind: 'SYSTEM' }, { code: 'GULF_DESK', name: 'Gulf desk', kind: 'TEAM' }],
+  routingRules: {
+    contentType: 'application/vnd.gorules.decision',
+    edges: [{ id: 'e1', sourceId: 'in', targetId: 't', type: 'edge' }, { id: 'e2', sourceId: 't', targetId: 'out', type: 'edge' }],
+    nodes: [
+      { id: 'in', type: 'inputNode', name: 'Ticket', position: { x: 0, y: 0 } },
+      { id: 't', type: 'decisionTableNode', name: 'Acme routing', position: { x: 200, y: 0 }, content: {
+        hitPolicy: 'first',
+        inputs: [{ id: 'i_region', name: 'Region', field: 'region' }],
+        outputs: [{ id: 'o_queue', name: 'Queue', field: 'queue' }, { id: 'o_rule', name: 'Rule', field: 'ruleId' }, { id: 'o_why', name: 'Why', field: 'why' }],
+        rules: [{ _id: 'a1', i_region: '"GULF"', o_queue: '"GULF_DESK"', o_rule: '"A-1"', o_why: '"Gulf agency"' }] } },
+      { id: 'out', type: 'outputNode', name: 'Route', position: { x: 400, y: 0 } },
+    ],
+  },
+};
 
 let h;
 let acme;
@@ -11,12 +34,11 @@ const ACME = { agent: 'agent@acme-travel.test', requester: 'desk@acme-agency.tes
 
 before(async () => {
   h = await setup();
-  const org = await h.prisma.organization.create({ data: { id: 'org_acme', slug: 'acme', name: 'Acme Travel',
-    productName: 'Acme Desk', primaryColor: '#123456', accentColor: '#654321' } });
+  const org = await upsertTenant(h.prisma, ACME_TENANT);
   const agency = await h.prisma.agency.create({ data: { id: 'agency_acme_dxb', organizationId: org.id, code: 'DXB', name: 'Acme Dubai',
-    region: 'MEA', tier: 'GOLD' } });
+    region: 'GULF', tier: 'GOLD' } });
   const agent = await h.prisma.user.create({ data: { id: 'user_acme_agent', organizationId: org.id, email: ACME.agent, name: 'Acme Agent',
-    role: 'AGENT', region: 'MEA', shiftStart: 0, shiftEnd: 24, skills: [] } });
+    role: 'AGENT', region: 'GULF', shiftStart: 0, shiftEnd: 24, skills: [] } });
   await h.prisma.user.create({ data: { id: 'user_acme_desk', organizationId: org.id, email: ACME.requester, name: 'Acme Desk',
     role: 'REQUESTER', agencyId: agency.id, skills: [] } });
   await h.prisma.user.create({ data: { id: 'user_acme_lead', organizationId: org.id, email: ACME.lead, name: 'Acme Lead',
@@ -30,9 +52,46 @@ after(async () => h.close());
 
 const list = async (who, qs) => (await h.call(who, 'GET', `/api/tickets?${qs}`, { status: 200, schema: TicketList })).body;
 
-test('a new ticket links and routes only inside its own organization', () => {
+test('a new ticket links and routes only inside its own organization', async () => {
   assert.deepEqual(acme.ticket.linked, [], 'the demo tenant has TBOH-77417 too, but it is not linked');
   assert.equal(acme.ticket.assignee?.id, acme.agent.id, 'routed to the only agent of its own organization');
+  assert.equal(acme.ticket.queue, 'GULF_DESK', 'by its own routing table');
+  const staffView = (await h.call(ACME.agent, 'GET', `/api/tickets/${acme.ticket.id}`, { status: 200, schema: TicketDetail })).body;
+  assert.equal(staffView.routing.ruleId, 'A-1');
+});
+
+test('each tenant reads its own regions, calendars and queues; none come from code', async () => {
+  const theirs = (await h.call(ACME.agent, 'GET', '/api/org/config', { status: 200, schema: OrgConfig })).body;
+  assert.deepEqual(theirs.regions.map(r => r.code), ['GULF']);
+  assert.deepEqual(theirs.regions[0].weekendDays, [5]);
+  assert.deepEqual(theirs.queues.map(q => [q.code, q.name, q.kind]),
+    [['TRIAGE', 'Inbox', 'SYSTEM'], ['GULF_DESK', 'Gulf desk', 'TEAM'], ['FINANCE', 'Finance', 'SYSTEM'], ['ESCALATIONS', 'Escalations', 'SYSTEM']],
+    'system queues are added to every tenant');
+  assert.equal(theirs.organization.branding.productName, 'Acme Desk');
+  const ours = (await h.call('elena', 'GET', '/api/org/config', { status: 200, schema: OrgConfig })).body;
+  assert.deepEqual(ours.regions.map(r => r.code), ['EU', 'MEA']);
+  assert.ok(ours.queues.some(q => q.code === 'MEA_OPS') && !ours.queues.some(q => q.code === 'GULF_DESK'));
+  // The simulation drawer shows only the caller's calendars.
+  const sim = (await h.call(ACME.lead, 'GET', '/api/sim', { status: 200, schema: SimState })).body;
+  assert.deepEqual(Object.keys(sim.calendars), ['GULF']);
+});
+
+test('queue and region codes are checked against the caller\'s own tenant', async () => {
+  // Moves and filters accept only the tenant's own codes; another tenant's code is unknown.
+  await h.call(ACME.agent, 'POST', `/api/tickets/${acme.ticket.id}/transfer`, { status: 400, body: { queue: 'MEA_OPS', reason: 'x' } });
+  await h.call('elena', 'POST', '/api/tickets/90213/transfer', { status: 400, body: { queue: 'GULF_DESK', reason: 'x' } });
+  await h.call(ACME.agent, 'GET', '/api/tickets?view=all&region=MEA', { status: 400 });
+  await h.call(ACME.agent, 'GET', '/api/tickets?view=all&queue=EU_OPS', { status: 400 });
+  await h.call(ACME.lead, 'POST', '/api/sim/outages', { status: 400,
+    body: { region: 'EU', name: 'x', start: '2026-12-17T08:00:00Z', end: '2026-12-17T09:00:00Z' } });
+});
+
+test('the SLA reads the tenant\'s own calendar', async () => {
+  // Acme's founders day (Friday 18 Dec, UTC+3) is a closed day for its desk; the demo tenant has no such holiday.
+  const t = await h.prisma.ticket.findUnique({ where: { id: acme.ticket.id }, include: { bookingCase: true } });
+  await h.prisma.bookingCase.update({ where: { id: t.bookingCaseId }, data: { lcd: new Date('2026-12-19T08:00:00Z') } });
+  const body = (await h.call(ACME.agent, 'GET', `/api/tickets/${acme.ticket.id}`, { status: 200, schema: TicketDetail })).body;
+  assert.ok(body.sla.closures.some(c => c.name === 'Acme founders day'), JSON.stringify(body.sla.closures));
 });
 
 test('lists never cross organizations, whatever the filters', async () => {
@@ -40,7 +99,7 @@ test('lists never cross organizations, whatever the filters', async () => {
   assert.deepEqual(theirs.items.map(t => t.id), [acme.ticket.id]);
   assert.equal(theirs.total, 1);
   assert.equal((await list(ACME.agent, 'view=all&bookingRef=TBOH-77417')).total, 1);
-  assert.equal((await list(ACME.agent, 'view=all&region=MEA')).total, 1);
+  assert.equal((await list(ACME.agent, 'view=all&region=GULF')).total, 1);
   const ours = await list('elena', 'view=all&limit=500');
   assert.ok(!ours.items.some(t => t.id === acme.ticket.id));
   assert.ok(!(await list('elena', 'view=all&bookingRef=TBOH-77417')).items.some(t => t.id === acme.ticket.id));

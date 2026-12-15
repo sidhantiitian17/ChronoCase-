@@ -4,9 +4,13 @@ export const ROLES = /** @type {const} */ (['REQUESTER', 'AGENT', 'ESCALATION_MA
 export const STATUSES = /** @type {const} */ (['NEW', 'OPEN', 'PENDING', 'ESCALATED', 'RESOLVED', 'CLOSED']);
 export const PRIORITIES = /** @type {const} */ (['LOW', 'NORMAL', 'HIGH', 'URGENT']);
 export const SLA_STATES = /** @type {const} */ (['HEALTHY', 'AT_RISK', 'BREACHED']);
-export const REGIONS = /** @type {const} */ (['MEA', 'EU']);
 export const AGENCY_TIERS = /** @type {const} */ (['PLATINUM', 'GOLD', 'SILVER', 'BRONZE']);
-export const QUEUES = /** @type {const} */ (['TRIAGE', 'MEA_OPS', 'EU_OPS', 'FINANCE', 'ESCALATIONS']);
+/**
+ * Workflow queues every tenant has. A tenant's own team queues (per region, per desk) and its regions are
+ * data: read them from GET /api/org/config, never from code.
+ */
+export const SYSTEM_QUEUES = /** @type {const} */ (['TRIAGE', 'FINANCE', 'ESCALATIONS']);
+export const QUEUE_KINDS = /** @type {const} */ (['SYSTEM', 'TEAM']);
 export const INTENT_SOURCES = /** @type {const} */ (['SELECTED', 'SUGGESTED', 'OVERRIDE']);
 export const ENVELOPE_KINDS = /** @type {const} */ (['SUPPLIER', 'AGENCY']);
 export const PARTICIPANT_ROLES = /** @type {const} */ (['TO', 'CC']);

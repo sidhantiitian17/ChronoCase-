@@ -13,7 +13,7 @@ export async function sweepSla({ prisma, now }) {
   const tickets = await prisma.ticket.findMany({ where: { status: { in: OPEN_STATUSES } }, include: TICKET_INCLUDE, orderBy: { id: 'asc' } });
   const result = { checked: tickets.length, slaChanged: [], autoEscalated: [] };
   for (const ticket of tickets) {
-    const sla = computeSla({ now, bookingCase: ticket.bookingCase, ticket, tier: ticket.agency.tier, region: ticket.agency.region,
+    const sla = computeSla({ now, bookingCase: ticket.bookingCase, ticket, agency: ticket.agency,
       repeatCount: ticket.bookingCase.tickets.length });
     const stored = storedSla(sla);
     const escalate = stored.slaState === 'BREACHED' && ticket.status !== 'ESCALATED' && canTransition(ticket.status, 'ESCALATED');
@@ -52,7 +52,7 @@ export async function sweepSla({ prisma, now }) {
 export async function refreshQscores(db, where, now) {
   const tickets = await db.ticket.findMany({ where, include: TICKET_INCLUDE });
   for (const t of tickets) {
-    const { qscore } = computeSla({ now, bookingCase: t.bookingCase, ticket: t, tier: t.agency.tier, region: t.agency.region,
+    const { qscore } = computeSla({ now, bookingCase: t.bookingCase, ticket: t, agency: t.agency,
       repeatCount: t.bookingCase.tickets.length });
     if (qscore !== t.qscore) await db.ticket.update({ where: { id: t.id }, data: { qscore } });
   }

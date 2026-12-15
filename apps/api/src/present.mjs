@@ -1,8 +1,8 @@
 // Turns database rows into the shared response shapes, filtered for the viewer's role.
-import { computeSla, deadlineOf } from './sla.mjs';
+import { computeSla, deadlineOf, AGENCY_WITH_CALENDAR } from './sla.mjs';
 
 export const TICKET_INCLUDE = {
-  agency: true,
+  agency: { include: AGENCY_WITH_CALENDAR },
   assignee: true,
   bookingCase: { include: { tickets: { select: { id: true, title: true, status: true, createdAt: true }, orderBy: { id: 'asc' } } } },
 };
@@ -22,7 +22,7 @@ const person = u => (u ? { id: u.id, name: u.name } : null);
 
 export function summary(ticket, now) {
   const repeatCount = ticket.bookingCase.tickets.length;
-  const sla = computeSla({ now, bookingCase: ticket.bookingCase, ticket, tier: ticket.agency.tier, region: ticket.agency.region, repeatCount });
+  const sla = computeSla({ now, bookingCase: ticket.bookingCase, ticket, agency: ticket.agency, repeatCount });
   return {
     id: ticket.id,
     bookingRef: ticket.bookingCase.bookingRef,
