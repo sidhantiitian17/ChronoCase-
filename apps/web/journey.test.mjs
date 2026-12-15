@@ -107,7 +107,7 @@ test('live frontend reads the shared schema and escalates through the HTTP contr
 
 test('lead insights open the exact linked ticket in the mocked live HTTP contract', async () => {
   const { FIXTURE } = await import('@chronocase/shared');
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}), headless: true });
   try {
     const page = await browser.newPage();
     const ticket = { id: 90213, bookingRef: 'TBOH-90213', bookingCaseId: 'synthetic-case',

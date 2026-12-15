@@ -1,5 +1,5 @@
 import { API, ErrorBody, LoginInput, LoginOutput, CreateTicketInput, TicketList,
-  TicketDetail, TicketQuery, EscalateInput, TransferInput, AssignInput, AgentList, IntentInput, StatusInput, CommentInput, OpenEnvelopeInput, EnvelopeMessageInput, ENGINE_API, EngineHealth, ThemesQuery, ThemesReport, ExportQuery, SuggestIntentInput, IntentSuggestion, Digest } from '@chronocase/shared';
+  TicketDetail, TicketQuery, EscalateInput, TransferInput, AssignInput, AgentList, IntentInput, StatusInput, CommentInput, OpenEnvelopeInput, EnvelopeMessageInput, SimState, SimClockInput, SimOutageInput, ENGINE_API, EngineHealth, ThemesQuery, ThemesReport, ExportQuery, SuggestIntentInput, IntentSuggestion, Digest } from '@chronocase/shared';
 
 // Keep pagination fields when talking to newer servers, without requiring them on the fallback API.
 const TicketPage = TicketList.extend({ nextOffset: TicketList.shape.total.nonnegative().nullable().optional() });
@@ -97,6 +97,9 @@ export function apiClient({ token, transport = fetch } = {}) {
     agents: () => request(API.agents, AgentList),
     assign: (id, body) => request(API.assign, TicketDetail, { id, body: AssignInput.parse(body) }),
     transfer: (id, body) => request(API.transfer, TicketDetail, { id, body: TransferInput.parse(body) }),
+    calendar: () => request(API.simState, SimState),
+    advanceClock: body => request(API.simClock, SimState, { body: SimClockInput.parse(body) }),
+    addOutage: body => request(API.simOutage, SimState, { body: SimOutageInput.parse(body) }),
     setStatus: (id, body) => request(API.status, TicketDetail, { id, body: StatusInput.parse(body) }),
     comment: (id, body) => request(API.comment, TicketDetail, { id, body: CommentInput.parse(body) }),
     openEnvelope: (id, body) => request(API.openEnvelope, TicketDetail, { id, body: OpenEnvelopeInput.parse(body) }),

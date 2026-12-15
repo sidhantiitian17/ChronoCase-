@@ -125,6 +125,11 @@ test('live E: lead opens an exact theme example and downloads the full CSV', {
   const { page, browser, detail } = await start();
   try {
     await login(page, 'vikram');
+    const loadMore = page.getByRole('button', { name: 'Load more tickets', exact: true });
+    if (await loadMore.count()) {
+      await loadMore.click();
+      await page.getByText(/^400 of .* tickets loaded$/).waitFor();
+    }
     await page.getByRole('button', { name: 'Insights', exact: true }).click();
     const themes = page.getByRole('region', { name: 'Weekly themes' });
     const example = themes.getByRole('button', { name: /^#\d+/ }).first();
@@ -138,5 +143,25 @@ test('live E: lead opens an exact theme example and downloads the full CSV', {
     const csv = await readFile(await (await downloaded).path(), 'utf8');
     assert.match(csv, /^id,booking_ref,agency_code,/);
     assert.ok(csv.split(/\r?\n/).filter(line => /^\d+,/.test(line)).length >= 55_000);
+  } finally { await browser.close(); }
+});
+
+test('live calendar: staff can inspect regional closures and advance the frozen clock', {
+  skip: !enabled,
+  timeout: 90_000,
+}, async () => {
+  const { page, browser } = await start();
+  try {
+    await login(page, 'elena');
+    await page.getByRole('button', { name: 'Calendar', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Regional calendar' });
+    await dialog.getByText('Frozen demo clock', { exact: true }).waitFor();
+    await dialog.getByRole('region', { name: 'Regional closures' }).waitFor();
+    const before = await dialog.getByRole('region', { name: 'Simulation clock' }).innerText();
+    await dialog.getByRole('button', { name: '+30 min', exact: true }).click();
+    await dialog.getByText(/SLA changes, .* escalations/).waitFor({ timeout: 60_000 });
+    assert.notEqual(await dialog.getByRole('region', { name: 'Simulation clock' }).innerText(), before);
+    await dialog.getByRole('button', { name: 'Close calendar' }).click();
+    await dialog.waitFor({ state: 'hidden' });
   } finally { await browser.close(); }
 });
