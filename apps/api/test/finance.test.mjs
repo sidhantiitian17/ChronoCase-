@@ -35,3 +35,37 @@ test('a refund starts with Finance pending, and clearing the hold returns the sl
   await h.call('dxb', 'POST', `/api/tickets/${body.id}/dependencies`, { status: 403, body: { financePending: true } });
   await h.call('elena', 'POST', `/api/tickets/${body.id}/dependencies`, { status: 400, body: {} });
 });
+
+test('moving a ticket into the FINANCE queue holds it, and moving it out returns it', async () => {
+  const { body } = await h.call('dxb', 'POST', '/api/tickets', { status: 201, schema: TicketDetail,
+    body: { ...base, bookingRef: 'TBOH-55503', intent: 'AMENDMENT::NAME_CHANGE' } });
+  const start = await h.call('elena', 'GET', `/api/tickets/${body.id}`, { status: 200, schema: TicketDetail });
+  if (start.body.status === 'NEW') await h.call('elena', 'POST', `/api/tickets/${body.id}/status`, { status: 200, body: { to: 'OPEN' } });
+  const before = (await h.call('elena', 'GET', `/api/tickets/${body.id}`, { status: 200, schema: TicketDetail })).body;
+  const held = await h.call('elena', 'POST', `/api/tickets/${body.id}/transfer`, { status: 200, schema: TicketDetail,
+    body: { queue: 'FINANCE', reason: 'Refund sign-off needed' } });
+  assert.equal(held.body.queue, 'FINANCE');
+  assert.equal(held.body.status, 'PENDING');
+  assert.deepEqual(held.body.dependencies, { financePending: true, dmcPending: false });
+  assert.equal(held.body.sla.slackMinutes, before.sla.slackMinutes - 120);
+  const back = await h.call('elena', 'POST', `/api/tickets/${body.id}/transfer`, { status: 200, schema: TicketDetail,
+    body: { queue: before.queue, assigneeId: before.assignee?.id ?? null, reason: 'Finance approved' } });
+  assert.equal(back.body.status, 'OPEN');
+  assert.equal(back.body.dependencies.financePending, false);
+  assert.equal(back.body.sla.slackMinutes, before.sla.slackMinutes);
+  const types = back.body.timeline.map(e => e.type);
+  assert.ok(types.filter(t => t === 'TRANSFERRED').length >= 2);
+  assert.ok(types.filter(t => t === 'DEPENDENCY_CHANGED').length >= 2);
+  const req = await h.call('dxb', 'GET', `/api/tickets/${body.id}`, { status: 200, schema: TicketDetail });
+  assert.ok(req.body.timeline.every(e => e.visibility === 'PUBLIC'), 'requester sees only public entries');
+  assert.equal(req.body.dependencies, null);
+});
+
+test('staff can filter the list by intent, at level 1 or level 2', async () => {
+  const l1 = await h.call('elena', 'GET', '/api/tickets?view=all&intent=REFUND', { status: 200 });
+  assert.ok(l1.body.items.length > 0);
+  assert.ok(l1.body.items.every(t => t.intent.code.startsWith('REFUND::')));
+  const l2 = await h.call('elena', 'GET', '/api/tickets?view=all&intent=REFUND::STATUS', { status: 200 });
+  assert.ok(l2.body.items.every(t => t.intent.code === 'REFUND::STATUS'));
+  await h.call('elena', 'GET', '/api/tickets?view=all&intent=refund;drop', { status: 400 });
+});

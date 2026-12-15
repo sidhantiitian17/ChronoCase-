@@ -157,6 +157,7 @@ export const TicketQuery = z.object({
   view: z.enum(TICKET_VIEWS).default('queue'),
   queue: z.enum(QUEUES).optional(),
   status: z.enum(STATUSES).optional(),
+  intent: z.string().regex(/^[A-Z_]+(::[A-Z_]+)?$/).optional(), // L1 (REFUND) or L1::L2
   bookingRef: z.string().optional(),
 });
 

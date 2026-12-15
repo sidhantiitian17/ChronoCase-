@@ -139,6 +139,8 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     else if (q.view === 'escalations') where.status = 'ESCALATED';
     if (q.queue && user.role !== 'REQUESTER') where.queue = q.queue;
     if (q.status) where.status = q.status;
+    // Deck view "Intent": a level-1 code (REFUND) matches all its level-2 codes; a full code matches exactly.
+    if (q.intent && user.role !== 'REQUESTER') where.intent = q.intent.includes('::') ? q.intent : { startsWith: q.intent + '::' };
     if (q.bookingRef) where.bookingCase = { bookingRef: normalizeBookingRef(q.bookingRef) ?? q.bookingRef.trim().toUpperCase() };
     const rows = await prisma.ticket.findMany({ where, include: TICKET_INCLUDE });
     const now = clock();
@@ -283,14 +285,42 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
       target = await prisma.user.findUnique({ where: { id: assigneeId } });
       if (!target || !STAFF_ROLES.includes(target.role)) throw badRequest('assigneeId: must be an agent or escalation manager');
     }
+    // Finance hold (deck P2 "Finance hold"): moving into FINANCE parks the ticket as PENDING with the 2h Finance
+    // reserve on; moving out returns it to OPEN with the reserve cleared. Other moves leave status and flags alone.
+    const intoFinance = queue === 'FINANCE' && ticket.queue !== 'FINANCE';
+    const outOfFinance = ticket.queue === 'FINANCE' && queue !== 'FINANCE';
+    const changes = { queue, assigneeId: target?.id ?? null };
+    if (intoFinance) {
+      changes.financePending = true;
+      if (['NEW', 'OPEN'].includes(ticket.status)) changes.status = 'PENDING';
+    } else if (outOfFinance) {
+      changes.financePending = false;
+      if (ticket.status === 'PENDING') changes.status = 'OPEN';
+    }
+    if ('financePending' in changes && changes.financePending !== ticket.financePending) {
+      Object.assign(changes, storedSla(computeSla({ now: clock(), bookingCase: ticket.bookingCase,
+        ticket: { priority: ticket.priority, financePending: changes.financePending, dmcPending: ticket.dmcPending },
+        tier: ticket.agency.tier, region: ticket.agency.region, repeatCount: ticket.bookingCase.repeatCount })));
+    }
     // Envelope participants are deliberately untouched: recipients survive transfer (deck invariant 1).
     await prisma.$transaction(async tx => {
-      await bump(tx, ticket, { queue, assigneeId: target?.id ?? null });
+      await bump(tx, ticket, changes);
       const who = [ticket.assignee?.name, target?.name];
       const parts = [`Transferred from ${ticket.queue} to ${queue}`];
       if (who[0] !== who[1]) parts.push(who[1] ? `${who[0] ? `${who[0]} -> ` : ''}${who[1]}` : `unassigned from ${who[0]}`);
       await event(tx, ticket, { type: 'TRANSFERRED', actorId: user.id, message: parts.join(', ') + (reason ? `: ${reason}` : ''),
         payload: { fromQueue: ticket.queue, toQueue: queue, fromAssigneeId: ticket.assigneeId, toAssigneeId: target?.id ?? null } });
+      if (changes.status && changes.status !== ticket.status) {
+        await event(tx, ticket, { type: 'STATUS_CHANGED', actorId: user.id, visibility: 'PUBLIC', message: `Status ${ticket.status} -> ${changes.status}` });
+      }
+      if ('financePending' in changes && changes.financePending !== ticket.financePending) {
+        await event(tx, ticket, { type: 'DEPENDENCY_CHANGED', actorId: user.id,
+          message: `Finance ${changes.financePending ? 'pending' : 'cleared'}; slack now ${changes.slackMinutes} min (${changes.slaState})`,
+          payload: { financePending: changes.financePending, dmcPending: ticket.dmcPending, slackMinutes: changes.slackMinutes } });
+        if (changes.slaState !== ticket.slaState) {
+          await event(tx, ticket, { type: 'SLA_CHANGED', message: `SLA ${ticket.slaState} -> ${changes.slaState}`, payload: { from: ticket.slaState, to: changes.slaState } });
+        }
+      }
     });
     return respond(prisma, user, id);
   });
