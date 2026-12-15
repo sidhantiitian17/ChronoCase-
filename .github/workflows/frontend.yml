@@ -1,7 +1,7 @@
 name: ChronoCase frontend
 on:
   push:
-    branches: ['dot/frontend']
+    branches: ['dot/frontend', 'integration/finale']
     paths: ['apps/web/**', 'packages/shared/**', '.github/workflows/frontend.yml']
   pull_request:
     paths: ['apps/web/**', 'packages/shared/**', '.github/workflows/frontend.yml']
@@ -39,7 +39,7 @@ jobs:
 
   live:
     name: Live Chromium journeys A–E
-    if: github.event_name == 'push' && github.ref == 'refs/heads/dot/frontend'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/dot/frontend' || github.ref == 'refs/heads/integration/finale')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
@@ -73,6 +73,7 @@ jobs:
         with:
           node-version: '24'
       - name: Assemble pinned backend in a disposable checkout
+        if: github.ref == 'refs/heads/dot/frontend' # the integration branch already contains the backend
         env:
           BACKEND_REF: ac33d78dcac19c9cbc014e3b5abb8ea4198fd09e
         run: |
