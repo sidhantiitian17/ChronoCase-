@@ -8,6 +8,9 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-chronocase}
+    # Published on loopback only, for running the API on the host instead (README, manual run).
+    ports:
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
       - chronocase-db:/var/lib/postgresql/data
     healthcheck:
