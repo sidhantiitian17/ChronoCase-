@@ -7,7 +7,7 @@ import { FIXTURE } from '@chronocase/shared';
 import { computeSla, storedSla } from './sla.mjs';
 import { routingAddress } from './present.mjs';
 import { resetSimulation } from './simulation.mjs';
-import { sweepSla } from './sweep.mjs';
+import { sweepSla, refreshQscores } from './sweep.mjs';
 
 const NOW = new Date(FIXTURE.now);
 const at = minutes => new Date(NOW.getTime() + minutes * 60_000);
@@ -134,6 +134,7 @@ export async function seed(prisma) {
   await prisma.$executeRawUnsafe(`SELECT setval(pg_get_serial_sequence('"Ticket"', 'id'), 77418)`);
   // Bring the seeded data in line with the SLA rules at the fixture time (breaches auto-escalate).
   const sweep = await sweepSla({ prisma, now: NOW });
+  await refreshQscores(prisma, {}, NOW); // closed tickets too, so list order matches the repeat counts
   return { agencies, users: u, sweep };
 }
 

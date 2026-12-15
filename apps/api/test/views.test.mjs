@@ -47,3 +47,22 @@ test('linked-case view: one booking reference returns every contact on it, agenc
   assert.ok(dxb.length > 0 && lon.length > 0);
   assert.ok(dxb.every(a => !lon.some(b => b.id === a.id)), 'same reference, different agencies, never mixed');
 });
+
+test('lists are paged by Q-score with a full total, and pages never overlap', async () => {
+  const page = async qs => (await h.call('elena', 'GET', `/api/tickets?${qs}`, { status: 200, schema: TicketList })).body;
+  const whole = await page('view=all&limit=500');
+  assert.equal(whole.items.length, whole.total, 'seed fits in one page of 500');
+  assert.equal(whole.nextOffset, null);
+  const first = await page('view=all&limit=3');
+  assert.equal(first.total, whole.total);
+  assert.deepEqual(first.items.map(t => t.id), whole.items.slice(0, 3).map(t => t.id));
+  assert.equal(first.nextOffset, 3);
+  const second = await page(`view=all&limit=3&offset=${first.nextOffset}`);
+  assert.deepEqual(second.items.map(t => t.id), whole.items.slice(3, 6).map(t => t.id));
+  for (let i = 1; i < whole.items.length; i++) {
+    const [a, b] = [whole.items[i - 1], whole.items[i]];
+    assert.ok(a.sla.qscore > b.sla.qscore || (a.sla.qscore === b.sla.qscore && a.id < b.id), `order at ${a.id}, ${b.id}`);
+  }
+  await h.call('elena', 'GET', '/api/tickets?view=all&limit=501', { status: 400 });
+  await h.call('elena', 'GET', '/api/tickets?view=all&offset=-1', { status: 400 });
+});

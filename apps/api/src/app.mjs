@@ -11,7 +11,7 @@ import { HttpError, badRequest, unauthorized, forbidden, notFound, conflict } fr
 import { signToken, verifyToken } from './auth.mjs';
 import { routeTicket, listAgents } from './routing.mjs';
 import { computeSla, storedSla } from './sla.mjs';
-import { sweepSla } from './sweep.mjs';
+import { sweepSla, refreshQscores } from './sweep.mjs';
 import { listOutages, addOutage } from './simulation.mjs';
 import { seed } from './seed.mjs';
 import { TICKET_INCLUDE, DETAIL_INCLUDE, summary, detail, userPublic, routingAddress } from './present.mjs';
@@ -145,10 +145,15 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     if (q.region && user.role !== 'REQUESTER') where.agency = { region: q.region };
     if (q.intent && user.role !== 'REQUESTER') where.intent = q.intent.includes('::') ? q.intent : { startsWith: q.intent + '::' };
     if (q.bookingRef) where.bookingCase = { bookingRef: normalizeBookingRef(q.bookingRef) ?? q.bookingRef.trim().toUpperCase() };
-    const rows = await prisma.ticket.findMany({ where, include: TICKET_INCLUDE });
+    // Paged in SQL by the stored Q-score (kept fresh by the SLA sweep), so a 55K-row table stays fast.
+    const [total, rows] = await Promise.all([
+      prisma.ticket.count({ where }),
+      prisma.ticket.findMany({ where, include: TICKET_INCLUDE, orderBy: [{ qscore: 'desc' }, { id: 'asc' }], skip: q.offset, take: q.limit }),
+    ]);
     const now = clock();
-    const items = rows.map(t => summary(t, now)).sort((a, b) => b.sla.qscore - a.sla.qscore || a.id - b.id);
-    return { items, total: items.length };
+    const items = rows.map(t => summary(t, now));
+    const next = q.offset + items.length;
+    return { items, total, nextOffset: next < total ? next : null };
   });
 
   app.get('/api/tickets/:id', async req => {
@@ -210,6 +215,7 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
         },
       });
       await tx.bookingCase.update({ where: { id: bookingCase.id }, data: { repeatCount } });
+      if (priors.length) await refreshQscores(tx, { id: { in: priors } }, now);
       await event(tx, ticket, { type: 'CREATED', actorId: user.id, visibility: 'PUBLIC', message: `Ticket created by ${user.name}` });
       if (priors.length) {
         const auto = Boolean(similarCase);

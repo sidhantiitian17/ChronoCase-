@@ -116,7 +116,9 @@ export const TicketDetail = TicketSummary.extend({
   envelopes: z.array(Envelope), // empty for requesters
 });
 
-export const TicketList = z.object({ items: z.array(TicketSummary), total: z.number().int() });
+// Lists are paged: `total` counts every match, `nextOffset` is null on the last page. Bulk access goes
+// through the streamed CSV export, which has no row cap.
+export const TicketList = z.object({ items: z.array(TicketSummary), total: z.number().int(), nextOffset: z.number().int().nullable().optional() });
 
 export const AssignInput = z.object({ assigneeId: z.string().nullable(), expectedVersion: z.number().int().optional() });
 // Transfer moves the ticket to another queue, optionally to a named agent (null leaves it unassigned there).
@@ -161,6 +163,8 @@ export const TicketQuery = z.object({
   intent: z.string().regex(/^[A-Z_]+(::[A-Z_]+)?$/).optional(), // L1 (REFUND) or L1::L2
   region: z.enum(REGIONS).optional(), // the agency's region
   bookingRef: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(500).default(200),
+  offset: z.coerce.number().int().min(0).default(0),
 });
 
 // Demo Simulation drawer (deck: simulated availability/holidays). Works only while the API clock is frozen.
