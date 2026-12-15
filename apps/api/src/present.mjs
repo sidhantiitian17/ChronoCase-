@@ -88,5 +88,11 @@ export function userPublic(user) {
     role: user.role,
     agency: user.agency ? { id: user.agency.id, code: user.agency.code, name: user.agency.name } : null,
     region: user.region ?? null,
+    ...(user.organization && { organization: organizationPublic(user.organization) }),
   };
 }
+
+export const organizationPublic = org => ({
+  id: org.id, slug: org.slug, name: org.name,
+  branding: { productName: org.productName, logoUrl: org.logoUrl ?? null, primaryColor: org.primaryColor, accentColor: org.accentColor },
+});

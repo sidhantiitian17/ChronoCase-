@@ -23,6 +23,18 @@ There are no passwords in the demo.
 
 Finance is a workflow step (the FINANCE queue and the Finance reserve on the SLA), not a login role.
 
+## Organizations (tenants) and branding
+
+Every agency and every staff user belongs to one Organization. The demo seed creates one, `tbo`
+(TBO.com, product name ChronoCase). Each request is scoped to the signed-in user's organization:
+lists, reads, changes, routing, similarity links, themes, the CSV export and side conversations never
+cross it, and a ticket from another organization answers 404. An agency `code` is unique within an
+organization, so two organizations can both have a DXB agency.
+
+`POST /api/auth/login` and `GET /api/me` return `user.organization`:
+`{ id, slug, name, branding: { productName, logoUrl, primaryColor, accentColor } }`. The web app
+can take the product name, logo and colours from there instead of hard-coding them.
+
 ## Errors
 
 `{ "error": { "code", "message" } }` with 400 invalid input, 401 not signed in, 403 role not allowed,

@@ -81,8 +81,8 @@ export async function registerEngines(app, { prisma, clock = () => new Date(), j
 
   async function ticketFor(user, raw) {
     if (!/^[1-9]\d{0,9}$/.test(String(raw))) fail(404, 'NOT_FOUND', 'Ticket not found');
-    const t = await prisma.ticket.findUnique({
-      where: { id: Number(raw) },
+    const t = await prisma.ticket.findFirst({
+      where: { id: Number(raw), ...(user.organizationId && { agency: { organizationId: user.organizationId } }) },
       include: { agency: true, assignee: true, bookingCase: true,
         envelopes: { include: { participants: true, messages: { select: { createdAt: true } } } } },
     });
@@ -113,6 +113,8 @@ export async function registerEngines(app, { prisma, clock = () => new Date(), j
     if (user.role !== 'REQUESTER') {
       if (!body.agencyId) fail(400, 'BAD_REQUEST', 'agencyId: required when staff preview a link');
       agencyId = body.agencyId;
+      const own = await prisma.agency.findFirst({ where: { id: agencyId, ...(user.organizationId && { organizationId: user.organizationId }) } });
+      if (!own) fail(400, 'BAD_REQUEST', 'agencyId: unknown agency');
     }
     return resolveForCreate(prisma, { agencyId, bookingRef: body.bookingRef, title: body.title, description: body.description,
       intentCode: body.intent, now: clock() });
@@ -160,7 +162,8 @@ export async function registerEngines(app, { prisma, clock = () => new Date(), j
     const q = parse(ThemesQuery, req.query);
     const end = q.weekEnding ? new Date(q.weekEnding) : clock();
     const rows = await prisma.ticket.findMany({
-      where: { createdAt: { gt: new Date(end.getTime() - 14 * DAY_MS), lte: end } },
+      where: { createdAt: { gt: new Date(end.getTime() - 14 * DAY_MS), lte: end },
+        ...(user.organizationId && { agency: { organizationId: user.organizationId } }) },
       select: { id: true, title: true, description: true, intent: true, createdAt: true, bookingCase: { select: { bookingRef: true } } },
     });
     return themes(rows.map(r => ({ id: r.id, title: r.title, description: r.description, intentCode: r.intent,
@@ -172,7 +175,7 @@ export async function registerEngines(app, { prisma, clock = () => new Date(), j
     need(user, 'export:read');
     const q = parse(ExportQuery, req.query);
     let stream;
-    try { stream = await streamTicketsCsv(q); } catch (err) {
+    try { stream = await streamTicketsCsv({ ...q, organizationId: user.organizationId }); } catch (err) {
       if (/invalid/.test(err.message)) fail(400, 'BAD_REQUEST', err.message);
       throw err;
     }

@@ -60,14 +60,15 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     if (!token) throw unauthorized();
     let payload;
     try { payload = await verifyToken(token, jwtSecret); } catch { throw unauthorized('Session expired or invalid'); }
-    const user = await prisma.user.findUnique({ where: { id: payload.sub }, include: { agency: true } });
+    const user = await prisma.user.findUnique({ where: { id: payload.sub }, include: { agency: true, organization: true } });
     if (!user) throw unauthorized();
     return user;
   }
 
   // Loads a ticket the viewer may see; anything outside a requester's agency is reported as not found.
+  // Tickets of another organization are reported as not found too (tenant isolation).
   async function visibleTicket(db, user, id, include = DETAIL_INCLUDE) {
-    const ticket = await db.ticket.findUnique({ where: { id }, include });
+    const ticket = await db.ticket.findFirst({ where: { id, agency: { organizationId: user.organizationId } }, include });
     if (!ticket || (user.role === 'REQUESTER' && ticket.agencyId !== user.agencyId)) throw notFound('Ticket not found');
     return ticket;
   }
@@ -117,7 +118,7 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
 
   app.post('/api/auth/login', async req => {
     const { email } = parse(LoginInput, req.body);
-    const user = await prisma.user.findUnique({ where: { email: email.toLowerCase() }, include: { agency: true } });
+    const user = await prisma.user.findUnique({ where: { email: email.toLowerCase() }, include: { agency: true, organization: true } });
     if (!user) throw unauthorized('Unknown demo account');
     return { token: await signToken(user, jwtSecret), user: userPublic(user) };
   });
@@ -127,13 +128,13 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
   app.get('/api/agents', async req => {
     const user = await currentUser(req);
     if (user.role === 'REQUESTER') throw forbidden();
-    return listAgents({ prisma, now: clock() });
+    return listAgents({ prisma, now: clock(), organizationId: user.organizationId });
   });
 
   app.get('/api/tickets', async req => {
     const user = await currentUser(req);
     const q = parse(TicketQuery, req.query);
-    const where = {};
+    const where = { agency: { organizationId: user.organizationId } };
     if (user.role === 'REQUESTER') where.agencyId = user.agencyId;
     else if (q.view === 'triage') { where.assigneeId = null; where.status = { notIn: ['ESCALATED', 'RESOLVED', 'CLOSED'] }; }
     else if (q.view === 'mine') where.assigneeId = user.id;
@@ -142,7 +143,7 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     if (q.queue && user.role !== 'REQUESTER') where.queue = q.queue;
     if (q.status) where.status = q.status;
     // Deck view "Intent": a level-1 code (REFUND) matches all its level-2 codes; a full code matches exactly.
-    if (q.region && user.role !== 'REQUESTER') where.agency = { region: q.region };
+    if (q.region && user.role !== 'REQUESTER') where.agency.region = q.region;
     if (q.intent && user.role !== 'REQUESTER') where.intent = q.intent.includes('::') ? q.intent : { startsWith: q.intent + '::' };
     if (q.bookingRef) where.bookingCase = { bookingRef: normalizeBookingRef(q.bookingRef) ?? q.bookingRef.trim().toUpperCase() };
     // Paged in SQL by the stored Q-score (kept fresh by the SLA sweep), so a 55K-row table stays fast.
@@ -169,7 +170,7 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     if (user.role === 'REQUESTER') agency = user.agency;
     else {
       if (!body.agencyId) throw badRequest('agencyId: required when staff create a ticket');
-      agency = await prisma.agency.findUnique({ where: { id: body.agencyId } });
+      agency = await prisma.agency.findFirst({ where: { id: body.agencyId, organizationId: user.organizationId } });
       if (!agency) throw badRequest('agencyId: unknown agency');
     }
     const bookingRef = normalizeBookingRef(body.bookingRef) ?? normalizeBookingRef(`${body.title} ${body.description}`) ??
@@ -276,7 +277,7 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     if (expectedVersion != null && expectedVersion !== ticket.version) throw conflict('The ticket changed since you loaded it');
     let target = null;
     if (assigneeId) {
-      target = await prisma.user.findUnique({ where: { id: assigneeId } });
+      target = await prisma.user.findFirst({ where: { id: assigneeId, organizationId: user.organizationId } });
       if (!target || !STAFF_ROLES.includes(target.role)) throw badRequest('assigneeId: must be an agent or escalation manager');
     }
     if ((ticket.assigneeId ?? null) === (target?.id ?? null)) return respond(prisma, user, id);
@@ -302,7 +303,7 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     if (queue === ticket.queue && (assigneeId ?? null) === (ticket.assigneeId ?? null)) throw conflict('The ticket is already there');
     let target = null;
     if (assigneeId) {
-      target = await prisma.user.findUnique({ where: { id: assigneeId } });
+      target = await prisma.user.findFirst({ where: { id: assigneeId, organizationId: user.organizationId } });
       if (!target || !STAFF_ROLES.includes(target.role)) throw badRequest('assigneeId: must be an agent or escalation manager');
     }
     // Finance hold (deck P2 "Finance hold"): moving into FINANCE parks the ticket as PENDING with the 2h Finance
@@ -445,7 +446,7 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     const user = await currentUser(req);
     require(user, 'envelope:write');
     const { body } = parse(EnvelopeMessageInput, req.body);
-    const envelope = await prisma.envelopeChannel.findUnique({ where: { id: String(req.params.envelopeId) }, include: { participants: true } });
+    const envelope = await prisma.envelopeChannel.findFirst({ where: { id: String(req.params.envelopeId), ticket: { agency: { organizationId: user.organizationId } } }, include: { participants: true } });
     if (!envelope) throw notFound('Side conversation not found');
     const ticket = await visibleTicket(prisma, user, envelope.ticketId, TICKET_INCLUDE);
     const recipients = envelope.participants.filter(p => p.isPinned).map(p => p.email).sort();

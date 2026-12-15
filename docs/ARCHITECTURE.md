@@ -17,6 +17,9 @@ stays untouched on `main` as the runnable fallback while this build lands in tes
 
 ## Core ideas
 
+- **Tenants.** Organization sits above Agency and staff. Every query carries the signed-in user's
+  organization, so one deployment can serve several customers; branding lives on the Organization row.
+
 - **BookingCase is the parent.** One per (agency, booking reference). Every contact on the same
   booking becomes a ticket under it, so the third refund contact arrives linked to the first two and
   carries a repeat count. References never link across agencies, because the key includes the agency.

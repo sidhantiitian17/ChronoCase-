@@ -11,6 +11,9 @@ export const ErrorBody = z.object({
 });
 
 export const LoginInput = z.object({ email });
+const hex = z.string().regex(/^#[0-9A-Fa-f]{6}$/);
+export const Branding = z.object({ productName: z.string(), logoUrl: z.string().nullable(), primaryColor: hex, accentColor: hex });
+export const Organization = z.object({ id: z.string(), slug: z.string(), name: z.string(), branding: Branding });
 export const UserPublic = z.object({
   id: z.string(),
   email,
@@ -18,6 +21,8 @@ export const UserPublic = z.object({
   role: z.enum(ROLES),
   agency: z.object({ id: z.string(), code: z.string(), name: z.string() }).nullable(),
   region: z.enum(REGIONS).nullable(),
+  // The tenant and its branding, so the UI never hard-codes a customer's name or colours.
+  organization: Organization.optional(),
 });
 export const LoginOutput = z.object({ token: z.string(), user: UserPublic });
 
