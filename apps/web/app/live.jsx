@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState, useRef } from 'react';
-import { FIXTURE, INTENTS, PRIORITIES, QUEUES, GENERIC_TARGETS, can, canTransition } from '@chronocase/shared';
+import { FIXTURE, INTENTS, PRIORITIES, GENERIC_TARGETS, can, canTransition } from '@chronocase/shared';
 import { apiClient, describeApiError } from '../api-client.mjs';
 import * as Shared from '@chronocase/shared';
 import { readQueueStream } from '../live-events.mjs';
@@ -15,7 +15,9 @@ function viewFor(role) {
 }
 const PAGE_SIZE = 60;
 const emails = value => String(value ?? '').split(',').map(email => email.trim()).filter(Boolean);
-const EMPTY_FILTERS = { view: '', queue: '', intent: '', bookingRef: '' };
+const EMPTY_FILTERS = { view: '', queue: '', region: '', intent: '', bookingRef: '' };
+const EMPTY_DRAFT = { bookingRef: '', title: '', description: '', lcd: '', checkIn: '', intent: '', priority: 'NORMAL' };
+const RESERVED_QUEUES = new Set(['TRIAGE', 'FINANCE', 'ESCALATIONS']);
 function display(value) { return value?.replaceAll('_', ' ') ?? '—'; }
 function slackLabel(minutes) {
   if (minutes == null) return '';
@@ -35,6 +37,9 @@ export default function LiveWorkbench({ onFixture }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [agents, setAgents] = useState([]);
+  const [org, setOrg] = useState({ state: 'loading', config: null });
+  const [orgRetry, setOrgRetry] = useState(0);
+  const [observedQueues, setObservedQueues] = useState([]);
   const [targetQueue, setTargetQueue] = useState('');
   const [targetAssignee, setTargetAssignee] = useState('');
   const [targetIntent, setTargetIntent] = useState('');
@@ -52,10 +57,60 @@ export default function LiveWorkbench({ onFixture }) {
   const [total, setTotal] = useState(0);
   const [nextOffset, setNextOffset] = useState(null);
   const activeListQuery = useRef(null);
-  const [draft, setDraft] = useState({ bookingRef: '', title: '', description: '', lcd: '', checkIn: '', intent: '', priority: 'NORMAL' });
+  const [draft, setDraft] = useState(EMPTY_DRAFT);
   const selected = useRef(null);
   const detailPanel = useRef(null);
   const running = useRef(false);
+
+  function observeQueues(items) {
+    const codes = items.map(item => item.queue).filter(Boolean);
+    setObservedQueues(previous => {
+      const next = [...new Set([...previous, ...codes])];
+      return next.length === previous.length ? previous : next;
+    });
+  }
+
+  useEffect(() => {
+    if (!session) return;
+    let active = true;
+    setOrg({ state:'loading', config:null });
+    apiClient(session).orgConfig().then(config => {
+      if (!active) return;
+      if (config && session.user.organization?.id && config.organization.id !== session.user.organization.id) {
+        setOrg({ state:'error', config:null, error:'Organization configuration does not match this session.' });
+        return;
+      }
+      setOrg(config ? { state:'ready', config } : { state:'legacy', config:null });
+    }, error => {
+      if (active) setOrg({ state:'error', config:null, error:describeApiError(error,'Queue configuration is unavailable.') });
+    });
+    return () => { active = false; };
+  }, [session, orgRetry]);
+
+  function resetSession() {
+    setSession(null);
+    setTickets([]);
+    setDetail(null);
+    setAgents([]);
+    setOrg({ state:'loading', config:null });
+    setObservedQueues([]);
+    setDraft(EMPTY_DRAFT);
+    setSuggestion(null);
+    setDigest(null);
+    setChangedTicketId(null);
+    setTargetQueue('');
+    setTargetAssignee('');
+    setTargetIntent('');
+    setShowInsights(false);
+    setCalendarOpen(false);
+    setQueueFilters(EMPTY_FILTERS);
+    setNextOffset(null);
+    setError('');
+    setNotice('');
+    applied.current = {};
+    selected.current = null;
+    activeListQuery.current = null;
+  }
 
   async function run(work) {
     if (running.current) return;
@@ -64,7 +119,7 @@ export default function LiveWorkbench({ onFixture }) {
     setError('');
     try { await work(); }
     catch (e) {
-      if (e.status === 401) { setSession(null); setTickets([]); setDetail(null); setShowInsights(false); selected.current = null; activeListQuery.current = null; setNextOffset(null); }
+      if (e.status === 401) resetSession();
       setError(describeApiError(e, 'The live request failed.'));
     } finally { running.current = false; setBusy(false); }
   }
@@ -78,6 +133,7 @@ export default function LiveWorkbench({ onFixture }) {
     const list = await api.list(activeView, query);
     activeListQuery.current = { view: activeView, query };
     setTickets(list.items);
+    observeQueues(list.items);
     setPage(0);
     setTotal(list.total);
     setNextOffset(list.nextOffset ?? null);
@@ -92,6 +148,7 @@ export default function LiveWorkbench({ onFixture }) {
       const { view, query } = activeListQuery.current;
       const list = await apiClient(session).list(view, { ...query, offset: nextOffset });
       const known = new Set(tickets.map(ticket => ticket.id));
+      observeQueues(list.items);
       const extra = list.items.filter(ticket => !known.has(ticket.id));
       if (extra.length) {
         setTickets([...tickets, ...extra]);
@@ -120,6 +177,7 @@ export default function LiveWorkbench({ onFixture }) {
         if (!active || request !== activeListQuery.current) return;
         if (running.current) { dirty = true; return; }
         setTickets(list.items);
+        observeQueues(list.items);
         setTotal(list.total);
         setNextOffset(list.nextOffset ?? null);
         setPage(previous => Math.min(previous, Math.max(0, Math.ceil(list.items.length / PAGE_SIZE) - 1)));
@@ -134,7 +192,8 @@ export default function LiveWorkbench({ onFixture }) {
       queuedRefresh = setTimeout(() => { queuedRefresh = undefined; void syncQueue(); }, 300);
     }
     async function connect() {
-      if (!Shared.API.events || !Shared.LiveEvent || !active) return;
+      const schema = Reflect.get(Shared, 'LiveEvent');
+      if (!Shared.API.events || !schema || !active) return;
       let retry = true;
       const startedAt = Date.now();
       try {
@@ -149,7 +208,7 @@ export default function LiveWorkbench({ onFixture }) {
           },
           onEvent(raw) {
             if (!active) return;
-            const parsed = Shared.LiveEvent.safeParse(raw);
+            const parsed = schema.safeParse(raw);
             if (!parsed.success) return;
             const event = parsed.data;
             if (!running.current && selected.current != null
@@ -194,6 +253,12 @@ export default function LiveWorkbench({ onFixture }) {
     document.title = appearance.name + ' | Operations desk';
     return () => { document.title = prior; };
   }, [session, appearance.name]);
+  const queues = org.config?.queues ?? (org.state === 'legacy'
+    ? observedQueues.map(code => ({ code, name:display(code), kind:RESERVED_QUEUES.has(code) ? 'SYSTEM' : 'TEAM' })) : []);
+  const regions = org.config?.regions ?? [];
+  const queueName = code => queues.find(queue => queue.code === code)?.name ?? display(code);
+  const queueCatalogLoading = org.state === 'loading' || org.state === 'error';
+
   const role = session?.user.role;
   const isRequester = role === 'REQUESTER';
   const canEscalate = can(role, 'ticket:escalate') && canTransition(detail?.status, 'ESCALATED');
@@ -207,7 +272,7 @@ export default function LiveWorkbench({ onFixture }) {
       const ticket = await apiClient(session).create(payload);
       selected.current = ticket.id;
       setDetail(ticket);
-      setDraft({ bookingRef: '', title: '', description: '', lcd: '', checkIn: '', intent: '', priority: 'NORMAL' });
+      setDraft(EMPTY_DRAFT);
       await refresh(session);
       setNotice('Ticket #' + ticket.id + ' created.');
     });
@@ -301,7 +366,7 @@ export default function LiveWorkbench({ onFixture }) {
       <nav className="controls" aria-label="Workbench controls">
         <button disabled={busy} onClick={onFixture}>Synthetic fixture</button>
         {session && <span className="demo-marker">Demo workspace</span>}
-        {session && <button disabled={busy} onClick={() => { setSession(null); setTickets([]); setDetail(null); setShowInsights(false); selected.current = null; setQueueFilters(EMPTY_FILTERS); applied.current = {}; activeListQuery.current = null; setNextOffset(null); setError(''); setNotice(''); }}>Sign out of demo</button>}
+        {session && <button disabled={busy} onClick={resetSession}>Sign out of demo</button>}
       </nav>
     </header>
     {calendarOpen && session && !isRequester && <CalendarDrawer session={session}
@@ -324,6 +389,10 @@ export default function LiveWorkbench({ onFixture }) {
         <span><strong>{session.user.name}</strong><small>{display(role)} · Demo account</small></span></div>}
     </section>
     {error && <p role="alert" className="notice risk">{error}</p>}
+    {session && org.state === 'error' && <div className="notice risk">
+      <span role="alert">{org.error}</span>{' '}
+      <button type="button" disabled={busy} onClick={()=>setOrgRetry(count=>count+1)}>Retry configuration</button>
+    </div>}
     {notice && <div className="status-toast"><span role="status">{notice}</span><button type="button" onClick={()=>setNotice('')} aria-label="Dismiss notification">×</button></div>}
     {session && !isRequester && <section className="cutoff-board" aria-label={copy.cutoffTitle}>
       <div className="cutoff-next">
@@ -342,6 +411,8 @@ export default function LiveWorkbench({ onFixture }) {
       event.preventDefault();
       run(async () => {
         const found = await apiClient().login(FIXTURE.users[actor]);
+        setObservedQueues([]);
+        setOrg({ state:'loading', config:null });
         const api = await refresh(found);
         setAgents([]);
         setSession(found);
@@ -405,9 +476,13 @@ export default function LiveWorkbench({ onFixture }) {
               <option value="">Default</option><option value="triage">Unassigned queue</option><option value="mine">My queue</option>
               <option value="escalations">Escalations</option><option value="all">All tickets</option>
             </select></label>
-            <label>Region queue <select value={queueFilters.queue} onChange={e=>setQueueFilters({...queueFilters,queue:e.target.value})}>
-              <option value="">All regions</option><option value="MEA_OPS">MEA Ops</option><option value="EU_OPS">EU Ops</option>
+            <label>Team queue <select aria-label="Team queue" value={queueFilters.queue} disabled={queueCatalogLoading} onChange={e=>setQueueFilters({...queueFilters,queue:e.target.value})}>
+              <option value="">All team queues</option>{queues.filter(queue=>queue.kind==='TEAM').map(queue=>
+                <option key={queue.code} value={queue.code}>{queue.name}</option>)}
             </select></label>
+            {regions.length > 0 && <label>Region <select aria-label="Region" value={queueFilters.region} onChange={e=>setQueueFilters({...queueFilters,region:e.target.value})}>
+              <option value="">All regions</option>{regions.map(region=><option key={region.code} value={region.code}>{region.name}</option>)}
+            </select></label>}
             <label>Filter by intent <select value={queueFilters.intent} onChange={e=>setQueueFilters({...queueFilters,intent:e.target.value})}>
               <option value="">All intents</option>{[...new Set(INTENTS.map(i=>i.split('::')[0])),...INTENTS].map(i=><option key={i}>{i}</option>)}
             </select></label>
@@ -438,7 +513,7 @@ export default function LiveWorkbench({ onFixture }) {
           </div>}
           <div className="case-heading">
             <p className="mono detail-booking">{detail.bookingRef} · #{detail.id}</p><h2>{detail.title}</h2>
-            <p>{detail.assignee?.name ?? 'Unassigned'} · {display(detail.queue)}</p>
+            <p>{detail.assignee?.name ?? 'Unassigned'} · {queueName(detail.queue)}</p>
             <div className="case-labels"><span className="status" data-state={detail.status}>{display(detail.status)}</span>
               <span>{detail.agency.name}</span><span>{detail.intent.code}</span></div>
           </div>
@@ -515,9 +590,10 @@ export default function LiveWorkbench({ onFixture }) {
               {agents.map(agent => <option key={agent.id} value={agent.id}>{agent.name}{agent.onShift ? '' : ' (off shift)'}</option>)}
             </select></label>
             <button disabled={busy || (detail.assignee?.id ?? '') === targetAssignee} onClick={() => perform('assign')}>Save assignment</button>
-            {role === 'AGENT' && <><label>Transfer queue <select value={targetQueue} onChange={e => setTargetQueue(e.target.value)} disabled={busy}>
-              {QUEUES.filter(queue => queue !== 'ESCALATIONS' || detail.queue === 'ESCALATIONS').map(queue => <option key={queue} value={queue}>{display(queue)}</option>)}
-            </select></label><button disabled={busy || !targetQueue || targetQueue === detail.queue} onClick={() => perform('transfer')}>Transfer ticket</button></>}
+            {role === 'AGENT' && <><label>Transfer queue <select aria-label="Transfer queue" value={targetQueue} onChange={e => setTargetQueue(e.target.value)} disabled={busy || queueCatalogLoading}>
+              {!queues.some(queue=>queue.code===detail.queue) && <option value={detail.queue}>{queueName(detail.queue)}</option>}
+              {queues.filter(queue => queue.code !== 'ESCALATIONS' || detail.queue === 'ESCALATIONS').map(queue => <option key={queue.code} value={queue.code}>{queue.name}</option>)}
+            </select></label><button disabled={busy || queueCatalogLoading || !queues.some(queue=>queue.code===targetQueue) || targetQueue === detail.queue} onClick={() => perform('transfer')}>Transfer ticket</button></>}
           </section>}
           {can(role,'ticket:intent') && <section className="operations" aria-label="Intent override">
             <h3>Intent</h3><label>Override intent <select value={targetIntent} onChange={e => setTargetIntent(e.target.value)} disabled={busy}>

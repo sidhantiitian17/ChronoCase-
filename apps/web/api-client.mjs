@@ -1,5 +1,6 @@
 import { API, ErrorBody, LoginInput, LoginOutput, CreateTicketInput, TicketList,
   TicketDetail, TicketQuery, EscalateInput, TransferInput, AssignInput, AgentList, IntentInput, StatusInput, CommentInput, OpenEnvelopeInput, EnvelopeMessageInput, SimState, SimClockInput, SimOutageInput, ENGINE_API, EngineHealth, ThemesQuery, ThemesReport, ExportQuery, SuggestIntentInput, IntentSuggestion, Digest } from '@chronocase/shared';
+import * as Shared from '@chronocase/shared';
 
 // Keep pagination fields when talking to newer servers, without requiring them on the fallback API.
 const TicketPage = TicketList.extend({ nextOffset: TicketList.shape.total.nonnegative().nullable().optional() });
@@ -99,6 +100,13 @@ export function apiClient({ token, transport = fetch } = {}) {
     suggestIntent: body => request(ENGINE_API.suggestIntent, IntentSuggestion, { body: SuggestIntentInput.parse(body) }),
     digest: id => request(ENGINE_API.digest, Digest, { id }),
     login: email => request(API.login, LoginOutput, { body: LoginInput.parse({ email }) }),
+    async orgConfig() {
+      // Older mounted APIs remain usable, but never receive fabricated tenant data.
+      const schema = Reflect.get(Shared, 'OrgConfig');
+      if (!API.orgConfig || !schema) return null;
+      try { return await request(API.orgConfig, schema); }
+      catch (error) { if (error.status === 404) return null; throw error; }
+    },
     list,
     detail: id => request(API.getTicket, TicketDetail, { id }),
     create: body => request(API.createTicket, TicketDetail, { body: CreateTicketInput.parse(body) }),

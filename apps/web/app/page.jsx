@@ -2,7 +2,7 @@
 import Brand from "./brand.jsx";
 import { useEffect, useState } from 'react';
 import LiveWorkbench from './live.jsx';
-import { bookingRef, personas, initial, visible, related, create, change, getEnvelopes, transfer, recordPreview } from '../fixture.mjs';
+import { bookingRef, personas, initial, visible, related, create, change, getEnvelopes, transfer, recordPreview, fixtureTransferDestination, fixtureQueueName } from '../fixture.mjs';
 
 const key = 'chronocase-fixture-v1';
 export default function Workbench() {
@@ -59,7 +59,7 @@ function FixtureWorkbench({ onLive }) {
     <aside aria-label="Ticket detail">
       {!selected ? <p className="notice">Select a ticket to view its booking and timeline.</p> : <>
         <p className="mono">{selected.bookingRef} · #{selected.id}</p><h2>{selected.subject}</h2>
-        <p>{selected.intent} · {selected.assignee ?? 'Unassigned'}{selected.queue ? ' · ' + selected.queue.replaceAll('_',' ') : ''}</p>
+        <p>{selected.intent} · {selected.assignee ?? 'Unassigned'}{selected.queue ? ' · ' + fixtureQueueName(selected.queue) : ''}</p>
         {selected.slackMinutes != null && <p className="risk"><strong>At risk</strong> · {selected.slackMinutes} min remaining after reserves</p>}
         <h3>Linked contacts</h3>
         <ul>{related(rows, selected).map(t => <li key={t.id}>#{t.id} · {t.subject}</li>)}</ul>
@@ -85,8 +85,8 @@ function FixtureWorkbench({ onLive }) {
               <button disabled={!(drafts[e.id] ?? '').trim()}>Record preview</button>
             </form>}
           </section>)}
-          {actor.role === 'agent' && selected.queue === 'MEA_OPS' &&
-            <button className="primary" onClick={() => update(transfer(tickets, selected.id, actor))}>Transfer to Supplier disputes</button>}
+          {fixtureTransferDestination(selected, actor) &&
+            <button className="primary" onClick={() => update(transfer(tickets, selected.id, actor))}>Transfer to {fixtureTransferDestination(selected, actor).label}</button>}
         </section>}
         <h3>Timeline</h3><ul aria-live="polite">{selected.events.map(event => <li key={event}>{event}</li>)}</ul>
         {actor.role === 'agent' && ['OPEN','PENDING'].includes(selected.status) &&
