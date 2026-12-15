@@ -1,0 +1,48 @@
+# Dependencies and build artifacts
+**/node_modules
+**/.next
+
+# Version control and environment files (including .env.example)
+.git
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Test outputs, logs, and temp directories
+coverage
+**/coverage
+test-results
+**/test-results
+playwright-report
+**/playwright-report
+.playwright-mcp
+*.log
+**/*.log
+tmp
+**/tmp
+.tmp
+**/.tmp
+temp
+**/temp
+
+# Local databases, exports, and secrets
+*.parquet
+**/*.parquet
+*.duckdb
+**/*.duckdb
+*.duckdb.*
+**/*.duckdb.*
+*.db
+**/*.db
+*.db-*
+**/*.db-*
+*.sqlite*
+**/*.sqlite*
+*.pem
+*.key
+
+# Local agent state
+.agy
+.antigravity
+.gemini
