@@ -6,10 +6,11 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --test fixture.test.mjs",
+    "test": "node --test fixture.test.mjs api-client.test.mjs",
     "test:browser": "node --test journey.test.mjs"
   },
   "dependencies": {
+    "@chronocase/shared": "file:../../packages/shared",
     "next": "16.5.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"

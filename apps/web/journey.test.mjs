@@ -55,3 +55,51 @@ test('C in browser: supplier TO/CC survive transfer; agency thread stays separat
     assert.equal(await supplier.count(), 0);
   } finally { await browser.close(); }
 });
+
+test('live frontend reads the shared schema and escalates through the HTTP contract', async () => {
+  const { FIXTURE } = await import('@chronocase/shared');
+  const browser = await chromium.launch({ ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}), headless: true });
+  try {
+    const page = await browser.newPage();
+    const t = { id: 77419, bookingRef: FIXTURE.bookingRef, bookingCaseId: 'case-demo',
+      agency: { id: 'dxb', code: 'DXB', name: 'DXB' }, title: 'Contract refund ticket', description: '',
+      status: 'OPEN', queue: 'MEA_OPS', priority: 'NORMAL', assignee: null,
+      intent: { code: 'REFUND::STATUS', source: 'SUGGESTED', confidence: 0.9 },
+      sla: { state: 'AT_RISK', slackMinutes: 180, qscore: 153, deadline: FIXTURE.lcd },
+      repeatCount: 3, version: 1, createdAt: FIXTURE.now, updatedAt: FIXTURE.now,
+      checkIn: FIXTURE.checkIn, lcd: FIXTURE.lcd, routing: { ruleId: 'R-demo', reason: 'MEA and priority' },
+      linked: [{ id: 77417, title: 'Prior contact', status: 'RESOLVED', createdAt: FIXTURE.now }],
+      timeline: [], comments: [], envelopes: [],
+    };
+    await page.route('**/api/**', async route => {
+      const req = route.request(), path = new URL(req.url()).pathname;
+      if (path === '/api/auth/login') {
+        assert.equal(req.postDataJSON().email, FIXTURE.users.elena);
+        return route.fulfill({ json: { token: 'fixture-token', user: {
+          id: 'elena', email: FIXTURE.users.elena, name: 'Elena', role: 'AGENT', agency: null, region: 'EU',
+        }} });
+      }
+      assert.equal(req.headers().authorization, 'Bearer fixture-token');
+      if (path === '/api/tickets') return route.fulfill({ json: { items: [t], total: 1 } });
+      if (path === '/api/tickets/77419/escalate') {
+        assert.equal(req.method(), 'POST');
+        Object.assign(t, { status: 'ESCALATED', queue: 'ESCALATIONS', timeline: [
+          { id: 'e1', type: 'ESCALATED', at: FIXTURE.now, actor: null, message: 'Moved to manager queue', visibility: 'PUBLIC' },
+        ]});
+      }
+      return route.fulfill({ json: t });
+    });
+    await page.goto(process.env.DEMO_URL ?? 'http://127.0.0.1:3101');
+    await page.getByRole('button', { name: 'Live API' }).click();
+    await page.getByRole('button', { name: 'Connect to API' }).click();
+    await page.getByRole('button', { name: /Contract refund ticket/ }).click();
+    const detail = page.getByRole('complementary', { name: 'Live ticket detail' });
+    await detail.getByText(/180 min slack/).waitFor();
+    assert.match(await detail.innerText(), /77417/);
+    await page.getByRole('button', { name: 'Escalate', exact: true }).click();
+    await detail.getByText('Moved to manager queue').waitFor();
+    assert.ok(await page.evaluate(() => !JSON.stringify(localStorage).includes('fixture-token')));
+    await page.getByRole('button', { name: 'Sign out of demo' }).click();
+    assert.equal(await page.getByRole('button', { name: 'Connect to API' }).count(), 1);
+  } finally { await browser.close(); }
+});

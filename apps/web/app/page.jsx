@@ -1,9 +1,15 @@
 'use client';
 import { useEffect, useState } from 'react';
+import LiveWorkbench from './live.jsx';
 import { bookingRef, personas, initial, visible, related, create, change, getEnvelopes, transfer, recordPreview } from '../fixture.mjs';
 
 const key = 'chronocase-fixture-v1';
 export default function Workbench() {
+  const [mode, setMode] = useState('fixture');
+  return mode === 'live' ? <LiveWorkbench onFixture={() => setMode('fixture')} /> : <FixtureWorkbench onLive={() => setMode('live')} />;
+}
+
+function FixtureWorkbench({ onLive }) {
   const [role, setRole] = useState('elena');
   const [ticketId, setTicketId] = useState(null);
   const [tickets, setTickets] = useState(null);
@@ -29,9 +35,9 @@ export default function Workbench() {
   const selected = rows.find(t => t.id === ticketId);
   return <main>
     <header><div className="brand"><span aria-hidden="true" className="mark">C</span>ChronoCase</div>
-      <label>Demo role <select value={role} onChange={e => { setRole(e.target.value); setTicketId(null); }}>
+      <div className="controls"><button onClick={onLive}>Live API</button><label>Demo role <select value={role} onChange={e => { setRole(e.target.value); setTicketId(null); }}>
         {Object.entries(personas).map(([id, p]) => <option key={id} value={id}>{p.name}</option>)}
-      </select></label></header>
+      </select></label></div></header>
     <section className="intro"><p className="fixture">Synthetic fixture · No API connection</p>
       <h1>{actor.role === 'manager' ? 'Escalation queue' : actor.role === 'requester' ? 'My tickets' : 'Operations queue'}</h1>
       <p>Review booking history, cancellation risk and case ownership.</p></section>

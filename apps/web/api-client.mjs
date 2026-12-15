@@ -1,0 +1,50 @@
+import { API, ErrorBody, LoginInput, LoginOutput, CreateTicketInput, TicketList,
+  TicketDetail, TicketQuery, EscalateInput } from '@chronocase/shared';
+
+export class ApiError extends Error {
+  constructor(message, status, code) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function apiClient({ token, transport = fetch } = {}) {
+  async function request(route, output, { id, query, body } = {}) {
+    const path = route.path.replace(':id', () => {
+      if (!Number.isSafeInteger(id) || id <= 0) throw new TypeError('Invalid ticket ID.');
+      return String(id);
+    });
+    const url = query ? path + '?' + new URLSearchParams(query) : path;
+    const response = await transport(url, {
+      method: route.method,
+      cache: 'no-store',
+      redirect: 'error',
+      headers: {
+        Accept: 'application/json',
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok) {
+      const parsed = ErrorBody.safeParse(data);
+      throw new ApiError(parsed.success ? parsed.data.error.message : 'The live API is unavailable.', response.status,
+        parsed.success ? parsed.data.error.code : 'INVALID_RESPONSE');
+    }
+    const parsed = output.safeParse(data);
+    if (!parsed.success) throw new ApiError('The server response does not match the shared API contract.', response.status, 'INVALID_RESPONSE');
+    return parsed.data;
+  }
+
+  return {
+    login: email => request(API.login, LoginOutput, { body: LoginInput.parse({ email }) }),
+    list: view => request(API.listTickets, TicketList, { query: TicketQuery.parse({ view }) }),
+    detail: id => request(API.getTicket, TicketDetail, { id }),
+    create: body => request(API.createTicket, TicketDetail, { body: CreateTicketInput.parse(body) }),
+    escalate: (id, reason) => request(API.escalate, TicketDetail, { id, body: EscalateInput.parse({ reason }) }),
+    claim: id => request(API.claim, TicketDetail, { id, body: {} }),
+  };
+}
