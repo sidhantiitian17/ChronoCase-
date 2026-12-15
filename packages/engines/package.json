@@ -1,0 +1,24 @@
+{
+  "name": "@chronocase/engines",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "ChronoCase engines: entity resolver (TBOH + FastEmbed), two-level intent, c-TF-IDF insights and digest, streamed export. Mounted by apps/api as a Fastify plugin.",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./plugin": "./src/plugin.mjs"
+  },
+  "scripts": {
+    "test": "node --test src/*.test.mjs",
+    "seed:55k": "node scripts/seed-55k.mjs",
+    "archive": "python3 scripts/archive_parquet.py"
+  },
+  "dependencies": {
+    "@chronocase/shared": "file:../shared",
+    "fastembed": "^3.0.0",
+    "fastify": "^5.12.9",
+    "jose": "^6.3.1",
+    "pg": "^8.13.0",
+    "pg-copy-streams": "^7.0.0"
+  }
+}
