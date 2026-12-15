@@ -167,10 +167,10 @@ export default function LiveWorkbench({ onFixture }) {
       {isRequester && <form className="live-form queue" onSubmit={submitTicket}>
         <h2>Create ticket</h2>
         <label>Booking reference<input required value={draft.bookingRef} onChange={e => setDraft({ ...draft, bookingRef: e.target.value })} maxLength={64}/></label>
-        <label>Intent<select value={draft.intent} onChange={e => setDraft({ ...draft, intent: e.target.value })}>
+        <label>Intent<select aria-label="Intent" value={draft.intent} onChange={e => setDraft({ ...draft, intent: e.target.value })}>
           <option value="">Suggest intent</option>{INTENTS.map(intent => <option key={intent}>{intent}</option>)}
         </select></label>
-        <label>Priority<select value={draft.priority} onChange={e => setDraft({ ...draft, priority: e.target.value })}>
+        <label>Priority<select aria-label="Priority" value={draft.priority} onChange={e => setDraft({ ...draft, priority: e.target.value })}>
           {PRIORITIES.map(priority => <option key={priority}>{priority}</option>)}
         </select></label>
         <label>Title<input required value={draft.title} onChange={e => { setSuggestion(null); setDraft({ ...draft, title: e.target.value }); }} maxLength={200}/></label>
@@ -294,7 +294,7 @@ export default function LiveWorkbench({ onFixture }) {
             </form>}
           {can(role,'ticket:assign') && <section className="operations" aria-label="Ownership">
             <h3>Ownership</h3>
-            <label>Assignee <select value={targetAssignee} onChange={e => setTargetAssignee(e.target.value)} disabled={busy}>
+            <label>Assignee <select aria-label="Assignee" value={targetAssignee} onChange={e => setTargetAssignee(e.target.value)} disabled={busy}>
               <option value="">Unassigned</option>
               {detail.assignee && !agents.some(agent => agent.id === detail.assignee.id) && <option value={detail.assignee.id}>{detail.assignee.name}</option>}
               {agents.map(agent => <option key={agent.id} value={agent.id}>{agent.name}{agent.onShift ? '' : ' (off shift)'}</option>)}
