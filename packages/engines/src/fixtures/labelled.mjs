@@ -14,6 +14,10 @@ export const INTENT_EXAMPLES = [
   ['Hotelbeds XML shows a different LCD and the hold got released before payment', 'TECH_ISSUE::XML_SYNC'],
   ['Rates on the supplier feed do not match what the portal shows', 'TECH_ISSUE::XML_SYNC'],
   ['The agency portal throws an error page when we try to download vouchers', 'TECH_ISSUE::PORTAL_ERROR'],
+  ['Hotel kept a full night as no-show charge although the guest cancelled for a flight delay, can they waive it', 'REFUND::SUPPLIER_PENALTY_WAIVER'],
+  ['Supplier charged cancellation penalty, please request a waiver from the hotel', 'REFUND::SUPPLIER_PENALTY_WAIVER'],
+  ['Guest needs early check-in and a baby cot in the room', 'AMENDMENT::SPECIAL_REQUEST'],
+  ['Can you ask the property for a connecting room and a late checkout', 'AMENDMENT::SPECIAL_REQUEST'],
 ];
 
 /** [contact A, contact B, same request?, needs a semantic model?] — used to check the link bands.
