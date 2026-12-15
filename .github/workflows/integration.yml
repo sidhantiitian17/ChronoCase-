@@ -127,6 +127,7 @@ jobs:
           DATABASE_URL: ${{ env.STACK_DB }}
           CHRONOCASE_API_ORIGIN: http://127.0.0.1:4000
           CHRONOCASE_DISPOSABLE_DB: '1'
+          CHRONOCASE_SIM: '1' # disposable demo API only: the calendar journey moves the frozen clock (default stays off)
           CHRONOCASE_TEST_ENGINES: '1'
           CHRONOCASE_TEST_PAGINATION: '1'
           DEMO_URL: http://127.0.0.1:3101
