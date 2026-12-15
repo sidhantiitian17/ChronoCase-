@@ -1,0 +1,68 @@
+'use client';
+import { useEffect, useState } from 'react';
+import { bookingRef, personas, initial, visible, related, create, change } from '../fixture.mjs';
+
+const key = 'chronocase-fixture-v0';
+export default function Workbench() {
+  const [role, setRole] = useState('elena');
+  const [ticketId, setTicketId] = useState(null);
+  const [tickets, setTickets] = useState(null);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem(key);
+      const data = stored ? JSON.parse(stored) : initial;
+      if (!Array.isArray(data)) throw new Error('Invalid fixture state');
+      setTickets(data);
+    } catch { setError(true); }
+  }, []);
+  function update(data) {
+    try {
+      localStorage.setItem(key, JSON.stringify(data));
+      setTickets(data);
+      setError(false);
+    } catch { setError(true); }
+  }
+  const actor = personas[role];
+  const rows = visible(tickets ?? [], actor);
+  const selected = rows.find(t => t.id === ticketId);
+  return <main>
+    <header><div className="brand"><span aria-hidden="true" className="mark">C</span>ChronoCase</div>
+      <label>Demo role <select value={role} onChange={e => { setRole(e.target.value); setTicketId(null); }}>
+        {Object.entries(personas).map(([id, p]) => <option key={id} value={id}>{p.name}</option>)}
+      </select></label></header>
+    <section className="intro"><p className="fixture">Synthetic fixture · No API connection</p>
+      <h1>{actor.role === 'manager' ? 'Escalation queue' : actor.role === 'requester' ? 'My tickets' : 'Operations queue'}</h1>
+      <p>Review booking history, cancellation risk and case ownership.</p></section>
+    <div className="split"><section className="queue" aria-label="Queue">
+      <div className="section-title"><h2>Tickets</h2>
+        {actor.role === 'requester' && actor.agency === 'DXB' && tickets && !tickets.some(t => t.id === '77419') &&
+          <button className="primary" onClick={() => { update(create(tickets, actor)); setTicketId('77419'); }}>Create refund ticket</button>}
+      </div>
+      {error ? <div className="notice" role="alert">Could not load local demo data. <button onClick={() => update(initial)}>Reset fixture</button></div>
+        : !tickets ? <p className="notice" role="status">Loading tickets…</p>
+        : !rows.length ? <p className="notice">No tickets in this queue.</p>
+        : <table><thead><tr><th>Ticket</th><th>Booking</th><th>Status</th></tr></thead><tbody>
+          {rows.map(t => <tr key={t.id}><td><button className="ticket" aria-pressed={t.id === ticketId} onClick={() => setTicketId(t.id)}>
+            <strong>{t.subject}</strong><span>#{t.id} · {t.agency}</span></button></td><td className="mono">{t.bookingRef}</td>
+            <td><span className={t.status === 'ESCALATED' ? 'status hot' : 'status'}>{t.status}</span></td></tr>)}
+        </tbody></table>}
+    </section>
+    <aside aria-label="Ticket detail">
+      {!selected ? <p className="notice">Select a ticket to view its booking and timeline.</p> : <>
+        <p className="mono">{selected.bookingRef} · #{selected.id}</p><h2>{selected.subject}</h2>
+        <p>{selected.intent} · {selected.assignee ?? 'Unassigned'}</p>
+        {selected.slackMinutes != null && <p className="risk"><strong>At risk</strong> · {selected.slackMinutes} min remaining after reserves</p>}
+        <h3>Linked contacts</h3>
+        <ul>{related(rows, selected).map(t => <li key={t.id}>#{t.id} · {t.subject}</li>)}</ul>
+        {actor.role !== 'requester' && selected.internal && <p className="internal">Internal note: {selected.internal}</p>}
+        <h3>Timeline</h3><ul aria-live="polite">{selected.events.map(event => <li key={event}>{event}</li>)}</ul>
+        {actor.role === 'agent' && ['OPEN','PENDING'].includes(selected.status) &&
+          <button className="primary" onClick={() => update(change(tickets, selected.id, actor, 'escalate'))}>Escalate</button>}
+        {actor.role === 'manager' && selected.status === 'ESCALATED' && !selected.assignee &&
+          <button className="primary" onClick={() => update(change(tickets, selected.id, actor, 'claim'))}>Claim ticket</button>}
+      </>}
+    </aside></div>
+    <footer>Fixture booking {bookingRef} · Browser-local state · No production data</footer>
+  </main>;
+}
