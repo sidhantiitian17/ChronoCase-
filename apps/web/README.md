@@ -9,8 +9,10 @@ In Dubai agency mode create a refund ticket. Verify that it links to 77417 and 7
 Journey C uses synthetic ticket 88301: record a supplier message preview, transfer the ticket from MEA Ops to Supplier disputes, and verify the supplier TO/CC and saved recipient snapshot stay unchanged while the agency thread stays separate. No messages are sent. Requesters do not see the side-conversation fixture.
 
 ## Live API mode
-Select **Live API** to use the shared runtime schemas and the local Next.js API proxy. Start the Fastify branch separately; set `CHRONOCASE_API_ORIGIN` to its loopback origin (default `http://127.0.0.1:3001`) when building/running this app. The demo bearer token is kept in memory, not in localStorage. Keep this passwordless demo loopback-only. Browser fixture mode remains usable without the API. Browser tests against an intercepted HTTP contract do not verify the real Fastify server or database.
+Select **Live API** to use the shared runtime schemas and the local Next.js API proxy. Start the Fastify branch separately; set `CHRONOCASE_API_ORIGIN` to its loopback origin (default `http://127.0.0.1:4000`) when building/running this app. The demo bearer token is kept in memory, not in localStorage. Keep this passwordless demo loopback-only. Browser fixture mode remains usable without the API. Browser tests against an intercepted HTTP contract do not verify the real Fastify server or database.
 
 ## Demo and acceptance
 
 See the [Problems 1–6 checklist, required assumptions and recording script](../../docs/frontend-demo-runbook.md). Test the production build with `npm run build` and `npm start -- --hostname 127.0.0.1 --port 3101` before recording. `npm test` checks the fixture and client schema handling; `npm run test:browser` checks fixture journeys and intercepted HTTP, not live PostgreSQL.
+
+For a seeded **disposable** API database, run `CHRONOCASE_DISPOSABLE_DB=1 npm run test:live:http` once against the running app. Set `DEMO_URL` for a custom loopback port. The tests create, escalate, claim and transfer synthetic records; use a fresh seed per run. `npm run test:live` exercises the same workbench through Chromium and requires a browser-enabled runner. Do not run either against a shared or production dataset.

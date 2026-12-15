@@ -10,6 +10,8 @@ export const API = Object.freeze({
   escalate: { method: 'POST', path: '/api/tickets/:id/escalate' }, // EscalateInput -> TicketDetail (idempotent)
   claim: { method: 'POST', path: '/api/tickets/:id/claim' }, // -> TicketDetail (Escalation Manager)
   assign: { method: 'POST', path: '/api/tickets/:id/assign' }, // AssignInput -> TicketDetail (null unassigns)
+  transfer: { method: 'POST', path: '/api/tickets/:id/transfer' }, // TransferInput -> TicketDetail (queue change, TRANSFERRED event)
+  dependencies: { method: 'POST', path: '/api/tickets/:id/dependencies' }, // DependenciesInput -> TicketDetail (recomputes SLA)
   status: { method: 'POST', path: '/api/tickets/:id/status' }, // StatusInput -> TicketDetail
   intent: { method: 'POST', path: '/api/tickets/:id/intent' }, // IntentInput -> TicketDetail (manual override)
   comment: { method: 'POST', path: '/api/tickets/:id/comments' }, // CommentInput -> TicketDetail

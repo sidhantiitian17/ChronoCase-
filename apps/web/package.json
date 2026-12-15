@@ -7,7 +7,9 @@
     "build": "next build",
     "start": "next start",
     "test": "node --test fixture.test.mjs api-client.test.mjs",
-    "test:browser": "node --test journey.test.mjs"
+    "test:browser": "node --test journey.test.mjs",
+    "test:live": "node --test --test-concurrency=1 live-journeys.test.mjs",
+    "test:live:http": "node --test --test-concurrency=1 live-http.test.mjs"
   },
   "dependencies": {
     "@chronocase/shared": "file:../../packages/shared",

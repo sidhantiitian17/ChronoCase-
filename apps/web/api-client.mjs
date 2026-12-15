@@ -1,5 +1,5 @@
 import { API, ErrorBody, LoginInput, LoginOutput, CreateTicketInput, TicketList,
-  TicketDetail, TicketQuery, EscalateInput } from '@chronocase/shared';
+  TicketDetail, TicketQuery, EscalateInput, TransferInput, AssignInput, AgentList, IntentInput } from '@chronocase/shared';
 
 export class ApiError extends Error {
   constructor(message, status, code) {
@@ -46,5 +46,9 @@ export function apiClient({ token, transport = fetch } = {}) {
     create: body => request(API.createTicket, TicketDetail, { body: CreateTicketInput.parse(body) }),
     escalate: (id, reason) => request(API.escalate, TicketDetail, { id, body: EscalateInput.parse({ reason }) }),
     claim: id => request(API.claim, TicketDetail, { id, body: {} }),
+    agents: () => request(API.agents, AgentList),
+    assign: (id, body) => request(API.assign, TicketDetail, { id, body: AssignInput.parse(body) }),
+    transfer: (id, body) => request(API.transfer, TicketDetail, { id, body: TransferInput.parse(body) }),
+    setIntent: (id, intent) => request(API.intent, TicketDetail, { id, body: IntentInput.parse({ intent }) }),
   };
 }

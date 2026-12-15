@@ -81,6 +81,7 @@ test('live frontend reads the shared schema and escalates through the HTTP contr
       }
       assert.equal(req.headers().authorization, 'Bearer fixture-token');
       if (path === '/api/tickets') return route.fulfill({ json: { items: [t], total: 1 } });
+      if (path === '/api/agents') return route.fulfill({ json: { items: [] } });
       if (path === '/api/tickets/77419/escalate') {
         assert.equal(req.method(), 'POST');
         Object.assign(t, { status: 'ESCALATED', queue: 'ESCALATIONS', timeline: [

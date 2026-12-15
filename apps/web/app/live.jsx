@@ -1,6 +1,6 @@
 'use client';
 import { useState, useRef } from 'react';
-import { FIXTURE, can, canTransition } from '@chronocase/shared';
+import { FIXTURE, INTENTS, QUEUES, can, canTransition } from '@chronocase/shared';
 import { apiClient } from '../api-client.mjs';
 
 function viewFor(role) {
@@ -15,7 +15,11 @@ export default function LiveWorkbench({ onFixture }) {
   const [detail, setDetail] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [draft, setDraft] = useState({ bookingRef: '', title: '', description: '', lcd: '', checkIn: '' });
+  const [agents, setAgents] = useState([]);
+  const [targetQueue, setTargetQueue] = useState('');
+  const [targetAssignee, setTargetAssignee] = useState('');
+  const [targetIntent, setTargetIntent] = useState('');
+  const [draft, setDraft] = useState({ bookingRef: '', title: '', description: '', lcd: '', checkIn: '', intent: '' });
   const selected = useRef(null);
   const running = useRef(false);
 
@@ -46,12 +50,12 @@ export default function LiveWorkbench({ onFixture }) {
     event.preventDefault();
     run(async () => {
       const payload = { bookingRef: draft.bookingRef.trim(), title: draft.title.trim(), description: draft.description.trim(),
-        priority: 'NORMAL', ...(draft.lcd ? { lcd: new Date(draft.lcd).toISOString() } : {}),
+        priority: 'NORMAL', ...(draft.intent ? { intent: draft.intent } : {}), ...(draft.lcd ? { lcd: new Date(draft.lcd).toISOString() } : {}),
         ...(draft.checkIn ? { checkIn: new Date(draft.checkIn).toISOString() } : {}) };
       const ticket = await apiClient(session).create(payload);
       selected.current = ticket.id;
       setDetail(ticket);
-      setDraft({ bookingRef: '', title: '', description: '', lcd: '', checkIn: '' });
+      setDraft({ bookingRef: '', title: '', description: '', lcd: '', checkIn: '', intent: '' });
       await refresh(session);
     });
   };
@@ -59,9 +63,23 @@ export default function LiveWorkbench({ onFixture }) {
   function perform(action) {
     run(async () => {
       const api = apiClient(session);
-      const result = action === 'escalate' ? await api.escalate(detail.id) : await api.claim(detail.id);
+      let result;
+      if (action === 'escalate') result = await api.escalate(detail.id);
+      else if (action === 'claim') result = await api.claim(detail.id);
+      else if (action === 'transfer') result = await api.transfer(detail.id, {
+        queue: targetQueue, ...(targetAssignee ? { assigneeId: targetAssignee } : {}),
+        expectedVersion: detail.version,
+      });
+      else if (action === 'assign') result = await api.assign(detail.id, {
+        assigneeId: targetAssignee || null, expectedVersion: detail.version,
+      });
+      else if (action === 'intent') result = await api.setIntent(detail.id, targetIntent);
+      else return;
       selected.current = result.id;
       setDetail(result);
+      setTargetQueue(result.queue);
+      setTargetAssignee(result.assignee?.id ?? '');
+      setTargetIntent(result.intent.code);
       await refresh(session);
     });
   }
@@ -83,8 +101,16 @@ export default function LiveWorkbench({ onFixture }) {
       event.preventDefault();
       run(async () => {
         const found = await apiClient().login(FIXTURE.users[actor]);
-        await refresh(found);
+        const api = await refresh(found);
+        setAgents([]);
         setSession(found);
+        if (can(found.user.role, 'ticket:assign')) {
+          try { setAgents((await api.agents()).items); }
+          catch (agentError) {
+            if (agentError.status !== 401) setError('Agent roster unavailable. Ticket viewing is still available.');
+            else throw agentError;
+          }
+        }
       });
     }}>
       <label htmlFor="account">Demo account<select id="account" value={actor} onChange={e => setActor(e.target.value)} disabled={busy}>
@@ -95,6 +121,9 @@ export default function LiveWorkbench({ onFixture }) {
       {isRequester && <form className="live-form queue" onSubmit={submitTicket}>
         <h2>Create ticket</h2>
         <label>Booking reference<input required value={draft.bookingRef} onChange={e => setDraft({ ...draft, bookingRef: e.target.value })} maxLength={64}/></label>
+        <label>Intent<select value={draft.intent} onChange={e => setDraft({ ...draft, intent: e.target.value })}>
+          <option value="">Suggest intent</option>{INTENTS.map(intent => <option key={intent}>{intent}</option>)}
+        </select></label>
         <label>Title<input required value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} maxLength={200}/></label>
         <label>Description<textarea value={draft.description} onChange={e => setDraft({ ...draft, description: e.target.value })} maxLength={5000}/></label>
         <label>Check-in (local time)<input type="datetime-local" value={draft.checkIn} onChange={e => setDraft({ ...draft, checkIn: e.target.value })}/></label>
@@ -114,6 +143,9 @@ export default function LiveWorkbench({ onFixture }) {
                 setDetail(null); selected.current = null;
                 const found = await apiClient(session).detail(ticket.id);
                 selected.current = found.id; setDetail(found);
+                setTargetQueue(found.queue);
+                setTargetAssignee(found.assignee?.id ?? '');
+                setTargetIntent(found.intent.code);
               })}><strong>{ticket.title}</strong><span>#{ticket.id} · {ticket.agency.code}</span></button></td>
               <td className="mono">{ticket.bookingRef}</td><td><span className="status">{display(ticket.status)}</span></td>
             </tr>)}</tbody></table>}
@@ -136,6 +168,23 @@ export default function LiveWorkbench({ onFixture }) {
               <ul>{e.participants.map(p => <li key={p.role + p.email}>{p.role}: {p.email}{p.pinned ? ' (pinned)' : ''}</li>)}</ul>
               <ul>{e.messages.map(m => <li key={m.id}>{m.body}<small>Recipients: {m.deliveredTo.join(', ')}</small></li>)}</ul>
             </section>)}
+          </section>}
+          {can(role,'ticket:assign') && <section className="operations" aria-label="Ownership">
+            <h3>Ownership</h3>
+            <label>Assignee <select value={targetAssignee} onChange={e => setTargetAssignee(e.target.value)} disabled={busy}>
+              <option value="">Unassigned</option>
+              {detail.assignee && !agents.some(agent => agent.id === detail.assignee.id) && <option value={detail.assignee.id}>{detail.assignee.name}</option>}
+              {agents.map(agent => <option key={agent.id} value={agent.id}>{agent.name}{agent.onShift ? '' : ' (off shift)'}</option>)}
+            </select></label>
+            <button disabled={busy || (detail.assignee?.id ?? '') === targetAssignee} onClick={() => perform('assign')}>Save assignment</button>
+            {role === 'AGENT' && <><label>Transfer queue <select value={targetQueue} onChange={e => setTargetQueue(e.target.value)} disabled={busy}>
+              {QUEUES.filter(queue => queue !== 'ESCALATIONS' || detail.queue === 'ESCALATIONS').map(queue => <option key={queue} value={queue}>{display(queue)}</option>)}
+            </select></label><button disabled={busy || !targetQueue || targetQueue === detail.queue} onClick={() => perform('transfer')}>Transfer ticket</button></>}
+          </section>}
+          {can(role,'ticket:intent') && <section className="operations" aria-label="Intent override">
+            <h3>Intent</h3><label>Override intent <select value={targetIntent} onChange={e => setTargetIntent(e.target.value)} disabled={busy}>
+              {INTENTS.map(intent => <option key={intent}>{intent}</option>)}
+            </select></label><button disabled={busy || !targetIntent || targetIntent === detail.intent.code} onClick={() => perform('intent')}>Save intent</button>
           </section>}
           <div className="controls">
             {canEscalate && <button className="primary" disabled={busy} onClick={() => perform('escalate')}>Escalate</button>}
