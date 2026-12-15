@@ -37,3 +37,35 @@ export function change(tickets, id, actor, action) {
     return t;
   });
 }
+
+const supplierCaseId = '88301';
+export const transferTicket = {
+  id: supplierCaseId, agency: 'DXB', bookingRef: 'TBOH-88301', subject: 'Supplier refund correspondence',
+  status: 'OPEN', queue: 'MEA_OPS', intent: 'Refund', events: ['Supplier conversation opened'],
+  envelopes: [
+    { id: 'supplier-88301', audience: 'Supplier', to: ['reservations@hotel.example'], cc: ['ops@partner.example'], messages: [] },
+    { id: 'agency-88301', audience: 'Agency', to: ['refunds@agency.example'], cc: [], messages: [] },
+  ],
+};
+initial.push(transferTicket);
+
+export function getEnvelopes(ticket, actor) {
+  return actor.role === 'agent' || actor.role === 'manager' ? ticket.envelopes ?? [] : [];
+}
+
+export function transfer(tickets, id, actor) {
+  return tickets.map(t => t.id === id && actor.role === 'agent' && t.queue === 'MEA_OPS'
+    ? { ...t, queue: 'SUPPLIER_DISPUTE', events: [...t.events, 'Transferred to Supplier disputes'] }
+    : t);
+}
+
+export function recordPreview(tickets, id, actor, envelopeId, message) {
+  const body = message.trim();
+  if (actor.role !== 'agent' || !body || body.length > 1000) return tickets;
+  return tickets.map(t => {
+    if (t.id !== id || !getEnvelopes(t, actor).some(e => e.id === envelopeId)) return t;
+    return { ...t, envelopes: t.envelopes.map(e => e.id === envelopeId
+      ? { ...e, messages: [...e.messages, { body, deliveredToList: [...e.to, ...e.cc] }] }
+      : e) };
+  });
+}

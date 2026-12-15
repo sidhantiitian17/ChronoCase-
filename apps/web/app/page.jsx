@@ -1,13 +1,14 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { bookingRef, personas, initial, visible, related, create, change } from '../fixture.mjs';
+import { bookingRef, personas, initial, visible, related, create, change, getEnvelopes, transfer, recordPreview } from '../fixture.mjs';
 
-const key = 'chronocase-fixture-v0';
+const key = 'chronocase-fixture-v1';
 export default function Workbench() {
   const [role, setRole] = useState('elena');
   const [ticketId, setTicketId] = useState(null);
   const [tickets, setTickets] = useState(null);
   const [error, setError] = useState(false);
+  const [drafts, setDrafts] = useState({});
   useEffect(() => {
     try {
       const stored = localStorage.getItem(key);
@@ -51,11 +52,35 @@ export default function Workbench() {
     <aside aria-label="Ticket detail">
       {!selected ? <p className="notice">Select a ticket to view its booking and timeline.</p> : <>
         <p className="mono">{selected.bookingRef} · #{selected.id}</p><h2>{selected.subject}</h2>
-        <p>{selected.intent} · {selected.assignee ?? 'Unassigned'}</p>
+        <p>{selected.intent} · {selected.assignee ?? 'Unassigned'}{selected.queue ? ' · ' + selected.queue.replaceAll('_',' ') : ''}</p>
         {selected.slackMinutes != null && <p className="risk"><strong>At risk</strong> · {selected.slackMinutes} min remaining after reserves</p>}
         <h3>Linked contacts</h3>
         <ul>{related(rows, selected).map(t => <li key={t.id}>#{t.id} · {t.subject}</li>)}</ul>
         {actor.role !== 'requester' && selected.internal && <p className="internal">Internal note: {selected.internal}</p>}
+        {getEnvelopes(selected, actor).length > 0 && <section className="envelopes" aria-label="Side conversations">
+          <h3>Side conversations</h3>
+          <p>Recipients belong to each conversation, not the ticket queue.</p>
+          {getEnvelopes(selected, actor).map(e => <section key={e.id} aria-label={e.audience + ' conversation'} className="envelope">
+            <h4>{e.audience} conversation</h4>
+            <dl><dt>To</dt><dd>{e.to.join(', ')}</dd><dt>Cc</dt><dd>{e.cc.join(', ') || 'None'}</dd></dl>
+            <ul aria-live="polite">{e.messages.map((m, index) => <li key={index}>
+              {m.body}<small>Preview recipients: {m.deliveredToList.join(', ')}</small>
+            </li>)}</ul>
+            {actor.role === 'agent' && <form onSubmit={event => {
+              event.preventDefault();
+              const message = (drafts[e.id] ?? '').trim();
+              if (!message) return;
+              update(recordPreview(tickets, selected.id, actor, e.id, message));
+              setDrafts(previous => ({ ...previous, [e.id]: '' }));
+            }}>
+              <label htmlFor={e.id}>{e.audience} message preview</label>
+              <textarea id={e.id} value={drafts[e.id] ?? ''} onChange={event => setDrafts(previous => ({ ...previous, [e.id]: event.target.value }))} maxLength={1000} rows={2} />
+              <button disabled={!(drafts[e.id] ?? '').trim()}>Record preview</button>
+            </form>}
+          </section>)}
+          {actor.role === 'agent' && selected.queue === 'MEA_OPS' &&
+            <button className="primary" onClick={() => update(transfer(tickets, selected.id, actor))}>Transfer to Supplier disputes</button>}
+        </section>}
         <h3>Timeline</h3><ul aria-live="polite">{selected.events.map(event => <li key={event}>{event}</li>)}</ul>
         {actor.role === 'agent' && ['OPEN','PENDING'].includes(selected.status) &&
           <button className="primary" onClick={() => update(change(tickets, selected.id, actor, 'escalate'))}>Escalate</button>}

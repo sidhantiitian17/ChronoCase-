@@ -18,3 +18,16 @@ test('D: named risk, manager handoff and claim are idempotent', () => {
   assert.deepEqual(change(claimed, '77419', personas.priya, 'claim'), claimed);
   assert.deepEqual(change(tickets, '77419', personas.dxb, 'escalate'), tickets);
 });
+test('C: transfers keep separate TO/CC, prior snapshots and role boundaries', async () => {
+  const { getEnvelopes, transfer, recordPreview } = await import('./fixture.mjs');
+  const before = recordPreview(initial, '88301', personas.elena, 'supplier-88301', 'Please confirm the refund.');
+  const previous = before.find(t => t.id === '88301');
+  const after = transfer(before, '88301', personas.elena).find(t => t.id === '88301');
+  assert.equal(after.queue, 'SUPPLIER_DISPUTE');
+  assert.deepEqual(getEnvelopes(after, personas.elena), getEnvelopes(previous, personas.elena));
+  assert.deepEqual(after.envelopes[0].messages[0].deliveredToList, ['reservations@hotel.example', 'ops@partner.example']);
+  assert.equal(after.envelopes[1].messages.length, 0);
+  assert.deepEqual(getEnvelopes(after, personas.dxb), []);
+  assert.deepEqual(transfer(initial, '88301', personas.dxb), initial);
+  assert.deepEqual(recordPreview(initial, '88301', personas.dxb, 'supplier-88301', 'Unauthorized'), initial);
+});
