@@ -23,8 +23,9 @@ and storage. The pitch is that booking linkage, travel-aware SLAs and insights c
 - **Add:** a second safety layer so a missed `where` can't leak data:
   - a Prisma client extension that injects the organisation on every query;
   - PostgreSQL row-level security as a backstop, using `SET app.tenant_id` per request.
-- **Also add:** per-organisation simulation and seed tools (today `POST /api/sim/reset` reseeds the
-  whole database and is open to any staff user while the clock is frozen).
+- **Also add:** per-organisation simulation and seed tools. Today the simulation is off unless the
+  deployment sets `CHRONOCASE_SIM=1`, and only a lead can reset, but a reset still reseeds the whole
+  database and the demo clock is shared by every organisation.
 - **Configuration per tenant:** routing tables (ZEN JDM per tenant), intent taxonomy, regional
   calendars, SLA reserves and branding.
 - **Isolation tiers:** shared database with row-level security by default; a separate schema or
@@ -81,8 +82,8 @@ and storage. The pitch is that booking linkage, travel-aware SLAs and insights c
 
 These come from our own QA review of the demo build.
 
-- Lock the simulation endpoints (clock, outages, reset) behind a feature flag that is off in
-  production, and restrict them to a lead role.
+- Done in the demo build: the simulation endpoints are off unless `CHRONOCASE_SIM=1`, and reset
+  is lead-only. Still to do: move the clock and outages to a lead-only role as well.
 - Security headers on the API and web: HSTS, CSP, frame-ancestors, nosniff, referrer policy.
 - Rate limits on sign-in and write routes; account-enumeration-safe login responses.
 - Attachment scanning, a per-tenant encryption key option, and PII redaction in exports.
