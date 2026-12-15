@@ -32,8 +32,11 @@ export default function CalendarDrawer({ session, onClose, onChange }) {
     return () => { active = false; };
   }, [session]);
 
+  // Older demo APIs had no controls field and enabled writes whenever the clock was frozen.
+  const canSimulate = Boolean(snapshot?.frozen && (snapshot.controls?.enabled ?? true));
+
   async function change(mutation, form) {
-    if (busy || !snapshot?.frozen) return;
+    if (busy || !canSimulate) return;
     setBusy(true); setError('');
     try {
       setSnapshot(await mutation(apiClient(session)));
@@ -57,12 +60,13 @@ export default function CalendarDrawer({ session, onClose, onChange }) {
       {snapshot && <>
         <section className="calendar-clock" aria-label="Simulation clock">
           <div><span>{snapshot.frozen ? 'Frozen demo clock' : 'Server time'}</span><strong>{prettyClock(snapshot.now)}</strong></div>
-          {snapshot.frozen && <div className="controls">
+          {canSimulate && <div className="controls">
             <button disabled={busy} onClick={() => change(api=>api.advanceClock({ advanceMinutes:30 }))}>+30 min</button>
             <button disabled={busy} onClick={() => change(api=>api.advanceClock({ advanceMinutes:120 }))}>+2 hours</button>
           </div>}
         </section>
-        {snapshot.frozen && <p>Advancing the demo clock recalculates SLA and may auto-escalate open tickets.</p>}
+        {canSimulate && <p>Advancing the demo clock recalculates SLA and may auto-escalate open tickets.</p>}
+        {snapshot.frozen && !canSimulate && <p>Simulation is disabled. The regional calendar is read-only.</p>}
         {snapshot.sweep && <p role="status" className="calendar-result">Checked {snapshot.sweep.checked.toLocaleString('en-US')} tickets; {snapshot.sweep.slaChanged.length} SLA changes, {snapshot.sweep.autoEscalated.length} escalations.</p>}
         <label>Region<select aria-label="Calendar region" value={region} onChange={e => setRegion(e.target.value)}>
           {Object.entries(snapshot.calendars).map(([id, value]) => <option key={id} value={id}>{value.name}</option>)}
@@ -77,7 +81,7 @@ export default function CalendarDrawer({ session, onClose, onChange }) {
             {outage.name}: {prettyClock(outage.start)} to {prettyClock(outage.end)}
           </p>)}
         </section> : <p>No calendar configured for this region.</p>}
-        {snapshot.frozen && region && <details className="calendar-outage">
+        {canSimulate && region && <details className="calendar-outage">
           <summary>Simulate a desk outage</summary>
           <form className="live-form" onSubmit={event => {
             event.preventDefault(); const form = event.currentTarget; const fields = new FormData(form);
