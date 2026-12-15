@@ -22,10 +22,23 @@ G14 deck, then the reference design PDF only where the deck is silent.
 | `rules/routing_jdm.json` | GoRules ZEN decision table for routing (rules R-100 and up) |
 | `packages/engines` | Booking resolver and similarity linking, two-level intent suggestion, c-TF-IDF themes and digest, streamed CSV export, DuckDB Parquet archive, 55K-ticket seed. Mounted into the API |
 | `apps/web` | Next.js workbench: live API mode and an offline fixture mode |
-| `docs/` | [Architecture](docs/ARCHITECTURE.md), [API and demo accounts](docs/API.md), [demo runbook and recording script](docs/frontend-demo-runbook.md) |
+| `docker/`, `docker-compose.yml` | One-command setup: database, API and web with the demo seed |
+| `docs/` | [Architecture](docs/ARCHITECTURE.md), [API and demo accounts](docs/API.md), [Docker](docs/DOCKER.md), [demo runbook and recording script](docs/frontend-demo-runbook.md) |
 | repo root `*.mjs`, `public/` | The original Node + SQLite demo, kept as a fallback. See [docs/LEGACY-SQLITE.md](docs/LEGACY-SQLITE.md) |
 
 ## Run it
+
+### One command (Docker)
+
+```bash
+cp .env.example .env      # set POSTGRES_PASSWORD and JWT_SECRET=$(openssl rand -hex 32)
+docker compose up --build # web on http://localhost:3000, API on http://localhost:4000
+```
+
+The API pushes the schema and seeds the demo data on first boot; set `SEED_BULK=1` for the 55K
+tickets as well. Details, reset and troubleshooting: [docs/DOCKER.md](docs/DOCKER.md).
+
+### By hand
 
 You need Node.js 22 or newer (CI uses 24), Docker (or any PostgreSQL 16), and `openssl`.
 Python 3 with `duckdb` is only needed for the Parquet archive.
@@ -115,9 +128,17 @@ The click-by-click script for journeys A to E is in the
 - **Scale.** Ticket lists are paged in SQL (`limit`, `offset`, `total`) and ordered by the stored
   Q-score, which the SLA sweep keeps current. Bulk access goes through the streamed `COPY` export, so
   memory stays flat whatever the row count.
-- **Near-realtime sync.** The plan in the deck is short-interval polling of the list endpoints. The step
-  after that is server-sent events fed by Postgres `LISTEN/NOTIFY` on the case-event table, which every
-  change already writes in the same transaction. Neither is in the web app yet.
+- **Near-realtime sync.** Every write and every SLA sweep publishes a small `ticket.changed` event;
+  `GET /api/events` streams them over Server-Sent Events to viewers in the same organization (and, for
+  an agency, only its own tickets). Clients refetch through the normal routes, and polling of the list
+  endpoints stays as the fallback. One API instance uses an in-process bus; with several, the same
+  events go through Postgres `LISTEN/NOTIFY`.
+- **Tenants.** An Organization sits above agencies and staff, every query is scoped to the signed-in
+  user's organization, and branding (product name, logo, colours) lives on the Organization, so one
+  deployment can serve more than one customer. TBO is the demo organization.
+- **Production behaviour.** One error body with a request id everywhere, JSON request logs, security
+  headers, CORS limited to the web origin, a sign-in rate limit, liveness and readiness checks, and a
+  graceful shutdown. See [docs/API.md](docs/API.md#production-behaviour).
 - **Retention.** PostgreSQL is the hot tier with full history. `npm run archive` in `packages/engines`
   copies resolved and closed tickets older than 90 days to a ZSTD Parquet file with a manifest, using
   DuckDB. Source rows are kept; the demo never purges.
