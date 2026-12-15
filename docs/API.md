@@ -107,7 +107,7 @@ transition that isn't allowed), 413 `PAYLOAD_TOO_LARGE` (bodies are capped at 25
 | `GET /api/org/config` | signed in | the organization's branding, regions with calendars, and queues |
 | `GET /api/health`, `GET /api/ready` | anyone | liveness; readiness (database reachable, not stopping) |
 | `POST /api/events/ticket`, `GET /api/events` | signed in | live updates over Server-Sent Events (see above) |
-| `GET /api/tickets?view=triage\|mine\|queue\|escalations\|all` | signed in | lists, highest Q-score first; requesters always get only their agency. Filters: `queue`, `status`, `region`, `intent` (L1 or L1::L2), `bookingRef` (linked-case view). Paged: `limit` (1 to 500, default 200) and `offset`; the reply has `total` and `nextOffset` (null on the last page) |
+| `GET /api/tickets?view=triage\|mine\|queue\|escalations\|all` | signed in | lists, highest Q-score first; requesters always get only their agency. Filters: `queue`, `status` (narrows the view, never widens it), `region`, `intent` (L1 or L1::L2), `bookingRef` (linked-case view). Paged: `limit` (1 to 500, default 200) and `offset`; the reply has `total` and `nextOffset` (null on the last page) |
 | `POST /api/tickets` | requester, agent | create; classifies intent if none picked, links by booking reference or similarity, routes, computes SLA |
 | `GET /api/tickets/:id` | signed in | detail; requesters get public timeline entries and public comments only, no routing, no side conversations |
 | `POST /api/tickets/:id/status` | agent, EM | OPEN, PENDING, RESOLVED, CLOSED along the status flow |
@@ -120,7 +120,9 @@ transition that isn't allowed), 413 `PAYLOAD_TOO_LARGE` (bodies are capped at 25
 | `POST /api/tickets/:id/comments` | signed in | public reply, or internal note (staff) |
 | `POST /api/tickets/:id/envelopes`, `POST /api/envelopes/:id/messages` | agent, EM | side conversations with suppliers or agencies, explicit pinned recipients |
 | `GET /api/agents` | staff | agents with region, shift and open load |
-| `GET /api/sim`, `POST /api/sim/clock`, `POST /api/sim/outages`, `POST /api/sim/reset` | staff | simulation drawer; works only with a frozen clock (`CLOCK_NOW`) |
+| `GET /api/sim` | staff | simulation drawer state; `controls.enabled` says whether the writes below are on, `controls.reset` whether this user may reset |
+| `POST /api/sim/clock`, `POST /api/sim/outages` | staff | move the demo clock, add a desk outage. Need `CHRONOCASE_SIM=1` (else 403) and a frozen clock (`CLOCK_NOW`, else 409) |
+| `POST /api/sim/reset` | Lead | reseed the demo data; same two conditions. Wipes the database, so production leaves `CHRONOCASE_SIM` unset |
 | `POST /api/ops/sla-sweep` | staff | recompute SLA bands now (the server also sweeps every minute) |
 | `GET /api/engines/health` | signed in | which embedder is active (FastEmbed or the offline fallback) |
 | `POST /api/intent/suggest`, `POST /api/link/preview` | requester, agent | intent suggestion and link preview while typing |

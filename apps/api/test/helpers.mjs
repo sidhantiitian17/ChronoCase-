@@ -15,7 +15,7 @@ if (!/test/i.test(process.env.DATABASE_URL ?? '')) {
 export async function setup() {
   const prisma = new PrismaClient();
   await seed(prisma);
-  const app = await buildApp({ prisma, clock: makeClock(FIXTURE.now), jwtSecret: randomBytes(32).toString('hex') }); // fresh per run, never stored
+  const app = await buildApp({ prisma, clock: makeClock(FIXTURE.now), jwtSecret: randomBytes(32).toString('hex'), simulation: true }); // fresh per run, never stored
   const tokens = {};
   async function login(who) {
     if (!tokens[who]) {

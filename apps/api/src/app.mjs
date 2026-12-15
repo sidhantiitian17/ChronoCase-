@@ -68,7 +68,7 @@ const liveReason = route => route === '/api/tickets' ? 'created' : route.startsW
  * @param {boolean|string} [opts.trustProxy] honour X-Forwarded-For from a known proxy
  */
 export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://localhost:3000', logger = false,
-  loginLimit = { perIp: 60, perEmail: 20, windowMs: 60_000 }, hsts = false, trustProxy = false }) {
+  loginLimit = { perIp: 60, perEmail: 20, windowMs: 60_000 }, hsts = false, trustProxy = false, simulation = false }) {
   if (!jwtSecret || jwtSecret.length < 32) throw new Error('JWT_SECRET is required (at least 32 characters; try: openssl rand -hex 32)');
   if (/^<|generate|change.?me|placeholder/i.test(jwtSecret)) throw new Error('JWT_SECRET still holds the .env.example placeholder; set a real value (openssl rand -hex 32)');
   const app = Fastify({
@@ -199,9 +199,15 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
   };
   app.decorate('sweep', sweep);
   const requireStaff = user => { if (user.role === 'REQUESTER') throw forbidden(); };
-  const requireFrozen = () => { if (!clock.frozen) throw conflict('Simulation needs a frozen clock (set CLOCK_NOW)'); };
+  // Simulation writes are a demo tool: off unless the deployment turns them on (CHRONOCASE_SIM=1), and only
+  // while the clock is frozen. Reset reseeds the whole database, so it is the Lead's alone.
+  const requireFrozen = () => {
+    if (!simulation) throw forbidden('Simulation is off in this deployment (set CHRONOCASE_SIM=1 for a demo)');
+    if (!clock.frozen) throw conflict('Simulation needs a frozen clock (set CLOCK_NOW)');
+  };
   const simState = async (user, extra) => ({ now: clock().toISOString(), frozen: Boolean(clock.frozen), outages: listOutages(user.organizationId),
-    calendars: await calendarsOf(prisma, user.organizationId), ...extra });
+    calendars: await calendarsOf(prisma, user.organizationId),
+    controls: { enabled: Boolean(simulation && clock.frozen), reset: can(user.role, 'sim:reset') }, ...extra });
 
   app.post('/api/ops/sla-sweep', async req => { requireStaff(await currentUser(req)); return sweep(); });
   app.get('/api/sim', async req => { const user = await currentUser(req); requireStaff(user); return simState(user); });
@@ -228,7 +234,7 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
   });
   app.post('/api/sim/reset', async req => {
     const user = await currentUser(req);
-    requireStaff(user);
+    require(user, 'sim:reset');
     requireFrozen();
     clock.reset();
     await seed(prisma); // also clears outages and runs the first sweep
@@ -274,7 +280,8 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
       if (q.region && !(await regionExists(prisma, user.organizationId, q.region))) throw badRequest('region: unknown region');
     }
     if (q.queue && user.role !== 'REQUESTER') where.queue = q.queue;
-    if (q.status) where.status = q.status;
+    // A status filter narrows the view; it never widens it (escalations + status=OPEN is empty, not every OPEN ticket).
+    if (q.status) where.AND = [...(where.AND ?? []), { status: q.status }];
     // Deck view "Intent": a level-1 code (REFUND) matches all its level-2 codes; a full code matches exactly.
     if (q.region && user.role !== 'REQUESTER') where.agency.region = q.region;
     if (q.intent && user.role !== 'REQUESTER') where.intent = q.intent.includes('::') ? q.intent : { startsWith: q.intent + '::' };
@@ -326,12 +333,16 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     const similarCase = resolved.linkType === 'AUTO_SIMILAR' && resolved.bookingCaseId
       ? await prisma.bookingCase.findFirst({ where: { id: resolved.bookingCaseId, agencyId: agency.id } }) : null;
 
-    const id = await prisma.$transaction(async tx => {
+    // The first contacts on a new booking can race to create its case: the loser's insert hits the unique key,
+    // so it runs again and joins the case the winner made.
+    const id = await retryOnUniqueRace(() => prisma.$transaction(async tx => {
       const dates = { ...(body.checkIn && { checkIn: new Date(body.checkIn) }), ...(body.lcd && { lcd: new Date(body.lcd) }) };
       const bookingCase = await tx.bookingCase.upsert({
         where: { agencyId_bookingRef: { agencyId: agency.id, bookingRef: similarCase?.bookingRef ?? bookingRef } },
-        create: { agencyId: agency.id, bookingRef, ...dates, createdAt: now },
-        update: dates,
+        // The increment always writes the row, so concurrent contacts on one booking queue on its row lock and
+        // each counts the tickets committed before it (no lost repeat); the exact count is stored below.
+        create: { agencyId: agency.id, bookingRef, ...dates, repeatCount: 1, createdAt: now },
+        update: { ...dates, repeatCount: { increment: 1 } },
         include: { tickets: { select: { id: true }, orderBy: { id: 'asc' } } },
       });
       const priors = bookingCase.tickets.map(t => t.id);
@@ -366,7 +377,7 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
         await event(tx, ticket, { type: 'STATUS_CHANGED', visibility: 'PUBLIC', message: 'Status NEW -> OPEN' });
       }
       return ticket.id;
-    });
+    }));
     return reply.code(201).send(await respond(prisma, user, id));
   });
 
@@ -597,4 +608,13 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
   // They reuse this API's session check, so roles, agency scope and error shapes stay identical.
   await registerEngines(app, { prisma, clock, authenticate: req => currentUser(req) });
   return app;
+}
+
+/** Runs fn again (up to three tries) when a concurrent insert won a unique key it also wanted. */
+async function retryOnUniqueRace(fn, tries = 3) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await fn(); } catch (err) {
+      if (err?.code !== 'P2002' || attempt >= tries) throw err;
+    }
+  }
 }

@@ -69,3 +69,12 @@ test('staff can filter the list by intent, at level 1 or level 2', async () => {
   assert.ok(l2.body.items.every(t => t.intent.code === 'REFUND::STATUS'));
   await h.call('elena', 'GET', '/api/tickets?view=all&intent=refund;drop', { status: 400 });
 });
+
+test('contacts that arrive together on one booking each count as a repeat (no lost update)', async () => {
+  const post = n => h.call('dxb', 'POST', '/api/tickets', { status: 201, schema: TicketDetail,
+    body: { ...base, bookingRef: 'TBOH-55577', title: `Same booking, contact ${n}`, intent: 'AMENDMENT::NAME_CHANGE' } });
+  await Promise.all([1, 2, 3, 4].map(post));
+  const kase = await h.prisma.bookingCase.findFirst({ where: { bookingRef: 'TBOH-55577' }, include: { tickets: true } });
+  assert.equal(kase.tickets.length, 4);
+  assert.equal(kase.repeatCount, 4, 'stored repeat count matches the tickets on the case');
+});

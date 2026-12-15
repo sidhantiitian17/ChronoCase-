@@ -192,6 +192,8 @@ export const SimState = z.object({
   frozen: z.boolean(),
   outages: z.array(DeskOutage),
   calendars: z.record(z.string(), Calendar), // the tenant's calendars, keyed by region code
+  // What the caller may do: clock and outages need enabled; reset also needs reset (Lead only).
+  controls: z.object({ enabled: z.boolean(), reset: z.boolean() }).optional(),
   sweep: SweepResult.optional(),
 });
 export const SimClockInput = z.object({ now: iso.optional(), advanceMinutes: z.number().int().min(-10080).max(10080).optional() })

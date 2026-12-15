@@ -101,6 +101,7 @@ test('export streams every row to the lead, uncapped, in constant memory', async
 test('bulk seed stays inside one organisation and never replaces another tenant\'s rows', async () => {
   const p = ctx.prisma;
   const acme = await p.organization.create({ data: { id: 'org_acme_test', slug: 'acme-test', name: 'Acme Travel (test)' } });
+  await p.region.create({ data: { organizationId: acme.id, code: 'MEA', name: 'Middle East', offsetMinutes: 240, weekendDays: [5, 6] } }); // regions are tenant data
   await p.agency.create({ data: { id: 'agency_acme_test', organizationId: acme.id, code: 'DXB', name: 'Acme Dubai', region: 'MEA', tier: 'GOLD' } });
   await p.user.create({ data: { id: 'user_acme_agent', organizationId: acme.id, email: 'agent@acme.test', name: 'Acme Agent', role: 'AGENT', region: 'MEA', shiftStart: 0, shiftEnd: 24, skills: [] } });
 

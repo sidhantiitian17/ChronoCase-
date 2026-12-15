@@ -23,7 +23,7 @@ export const PERMISSIONS = Object.freeze({
     'ticket:intent', 'comment:public', 'comment:internal', 'envelope:write'],
   ESCALATION_MANAGER: ['ticket:read:all', 'ticket:claim', 'ticket:assign', 'ticket:status',
     'comment:public', 'comment:internal', 'envelope:write'],
-  LEAD: ['ticket:read:all', 'ticket:assign', 'report:read', 'export:read'],
+  LEAD: ['ticket:read:all', 'ticket:assign', 'report:read', 'export:read', 'sim:reset'],
 });
 
 export function can(role, permission) {

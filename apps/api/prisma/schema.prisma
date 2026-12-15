@@ -171,6 +171,7 @@ model BookingCase {
   events      CaseEvent[]
 
   @@unique([agencyId, bookingRef])
+  @@index([bookingRef]) // linked-case lookups match a ref across the org's agencies
 }
 
 model Ticket {
@@ -206,6 +207,7 @@ model Ticket {
   envelopes          EnvelopeChannel[]
   events             CaseEvent[]
 
+  @@index([bookingCaseId])
   @@index([agencyId, status])
   @@index([queue, status])
   @@index([assigneeId, status])
@@ -275,4 +277,5 @@ model CaseEvent {
   createdAt     DateTime    @default(now())
 
   @@index([ticketId, createdAt])
+  @@index([bookingCaseId, createdAt])
 }

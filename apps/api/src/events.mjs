@@ -45,7 +45,7 @@ export function streamEvents({ bus, user, req, reply, origin, onOpen }) {
   const res = reply.raw;
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
-    'Cache-Control': 'no-store',
+    'Cache-Control': 'no-store, no-transform', // no-transform: proxies must not compress or buffer the stream
     Connection: 'keep-alive',
     'X-Accel-Buffering': 'no', // stop proxies such as nginx from buffering the stream
     'X-Request-Id': req.id,
