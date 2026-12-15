@@ -52,8 +52,10 @@ export async function resolveForCreate(prisma, { agencyId, bookingRef, title, de
   return resolveContact({ agencyId, bookingRef: ref ?? bookingRef, title, description, intentCode, createdAt: now }, candidates, { now });
 }
 
-export async function registerEngines(app, { prisma, clock = () => new Date(), jwtSecret = 'dev-only-secret', authenticate } = {}) {
-  const key = new TextEncoder().encode(jwtSecret);
+export async function registerEngines(app, { prisma, clock = () => new Date(), jwtSecret, authenticate } = {}) {
+  // Same rule as apps/api: no built-in fallback secret. Pass the API's JWT_SECRET, or its own authenticate(req).
+  if (!authenticate && (!jwtSecret || jwtSecret.length < 32)) throw new Error('registerEngines needs authenticate(req) or a JWT_SECRET of at least 32 characters');
+  const key = authenticate ? null : new TextEncoder().encode(jwtSecret);
 
   async function currentUser(req) {
     if (authenticate) return authenticate(req);

@@ -13,7 +13,13 @@ process.env.CHRONOCASE_EMBEDDER ??= 'hash';
 let ctx;
 test.before(async () => {
   ctx = await setup();
-  await registerEngines(ctx.app, { prisma: ctx.prisma, clock: () => new Date(FIXTURE.now), jwtSecret: 'test-secret' });
+  // Reuse the API's own session check (its JWT key is random per run), as the app would when mounting.
+  const authenticate = async req => {
+    const me = await ctx.app.inject({ method: 'GET', url: '/api/me', headers: { authorization: req.headers.authorization ?? '' } });
+    if (me.statusCode !== 200) throw Object.assign(new Error('Sign in first'), { status: 401, code: 'UNAUTHORIZED' });
+    return ctx.prisma.user.findUnique({ where: { id: me.json().id } });
+  };
+  await registerEngines(ctx.app, { prisma: ctx.prisma, clock: () => new Date(FIXTURE.now), authenticate });
 });
 test.after(async () => { await closePool(); await ctx.close(); });
 
