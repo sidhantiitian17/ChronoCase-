@@ -1,6 +1,9 @@
 import { API, ErrorBody, LoginInput, LoginOutput, CreateTicketInput, TicketList,
   TicketDetail, TicketQuery, EscalateInput, TransferInput, AssignInput, AgentList, IntentInput, StatusInput, CommentInput, OpenEnvelopeInput, EnvelopeMessageInput, ENGINE_API, EngineHealth, ThemesQuery, ThemesReport, ExportQuery, SuggestIntentInput, IntentSuggestion, Digest } from '@chronocase/shared';
 
+// Keep pagination fields when talking to newer servers, without requiring them on the fallback API.
+const TicketPage = TicketList.extend({ nextOffset: TicketList.shape.total.nonnegative().nullable().optional() });
+
 export class ApiError extends Error {
   constructor(message, status, code) {
     super(message);
@@ -62,6 +65,23 @@ export function apiClient({ token, transport = fetch } = {}) {
     return response;
   }
 
+  function list(view, filters = {}) {
+    const { limit, offset, ...filterFields } = filters;
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 500)) {
+      throw new TypeError('Invalid ticket page size.');
+    }
+    if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0)) {
+      throw new TypeError('Invalid ticket page offset.');
+    }
+    const query = TicketQuery.parse({ ...filterFields, view });
+    // Use the server's defaults unless this call requested an explicit page size/offset.
+    delete query.limit;
+    delete query.offset;
+    if (limit !== undefined) query.limit = limit;
+    if (offset !== undefined) query.offset = offset;
+    return request(API.listTickets, TicketPage, { query });
+  }
+
   return {
     exportCsv,
     health: () => request(ENGINE_API.engineHealth, EngineHealth),
@@ -69,7 +89,7 @@ export function apiClient({ token, transport = fetch } = {}) {
     suggestIntent: body => request(ENGINE_API.suggestIntent, IntentSuggestion, { body: SuggestIntentInput.parse(body) }),
     digest: id => request(ENGINE_API.digest, Digest, { id }),
     login: email => request(API.login, LoginOutput, { body: LoginInput.parse({ email }) }),
-    list: (view, filters = {}) => request(API.listTickets, TicketList, { query: TicketQuery.parse({ ...filters, view }) }),
+    list,
     detail: id => request(API.getTicket, TicketDetail, { id }),
     create: body => request(API.createTicket, TicketDetail, { body: CreateTicketInput.parse(body) }),
     escalate: (id, reason) => request(API.escalate, TicketDetail, { id, body: EscalateInput.parse({ reason }) }),

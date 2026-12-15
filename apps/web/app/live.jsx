@@ -30,6 +30,8 @@ export default function LiveWorkbench({ onFixture }) {
   const applied = useRef({});
   const [page, setPage] = useState(0);
   const [total, setTotal] = useState(0);
+  const [nextOffset, setNextOffset] = useState(null);
+  const activeListQuery = useRef(null);
   const [draft, setDraft] = useState({ bookingRef: '', title: '', description: '', lcd: '', checkIn: '', intent: '', priority: 'NORMAL' });
   const selected = useRef(null);
   const running = useRef(false);
@@ -41,7 +43,7 @@ export default function LiveWorkbench({ onFixture }) {
     setError('');
     try { await work(); }
     catch (e) {
-      if (e.status === 401) { setSession(null); setTickets([]); setDetail(null); setShowInsights(false); selected.current = null; }
+      if (e.status === 401) { setSession(null); setTickets([]); setDetail(null); setShowInsights(false); selected.current = null; activeListQuery.current = null; setNextOffset(null); }
       setError(e.message || 'The live request failed.');
     } finally { running.current = false; setBusy(false); }
   }
@@ -51,11 +53,30 @@ export default function LiveWorkbench({ onFixture }) {
     const filters = current.user.role === 'REQUESTER'
       ? (applied.current.bookingRef ? { bookingRef: applied.current.bookingRef } : {}) : applied.current;
     const { view, ...query } = filters;
-    const list = await api.list(view ?? viewFor(current.user.role), query);
+    const activeView = view ?? viewFor(current.user.role);
+    const list = await api.list(activeView, query);
+    activeListQuery.current = { view: activeView, query };
     setTickets(list.items);
     setPage(0);
     setTotal(list.total);
+    setNextOffset(list.nextOffset ?? null);
     return api;
+  }
+
+  function loadMore() {
+    if (nextOffset === null || !activeListQuery.current) return;
+    run(async () => {
+      const { view, query } = activeListQuery.current;
+      const list = await apiClient(session).list(view, { ...query, offset: nextOffset });
+      const known = new Set(tickets.map(ticket => ticket.id));
+      const extra = list.items.filter(ticket => !known.has(ticket.id));
+      if (extra.length) {
+        setTickets([...tickets, ...extra]);
+        setPage(Math.floor(tickets.length / PAGE_SIZE));
+      }
+      setTotal(list.total);
+      setNextOffset(list.nextOffset > nextOffset ? list.nextOffset : null);
+    });
   }
 
   const role = session?.user.role;
@@ -134,7 +155,7 @@ export default function LiveWorkbench({ onFixture }) {
       <nav className="controls" aria-label="Workbench controls">
         <button disabled={busy} onClick={onFixture}>Synthetic fixture</button>
         {can(role,'report:read') && <button disabled={busy} onClick={() => setShowInsights(true)}>Insights</button>}
-        {session && <button disabled={busy} onClick={() => { setSession(null); setTickets([]); setDetail(null); setShowInsights(false); selected.current = null; setQueueFilters(EMPTY_FILTERS); applied.current = {}; setError(''); }}>Sign out of demo</button>}
+        {session && <button disabled={busy} onClick={() => { setSession(null); setTickets([]); setDetail(null); setShowInsights(false); selected.current = null; setQueueFilters(EMPTY_FILTERS); applied.current = {}; activeListQuery.current = null; setNextOffset(null); setError(''); }}>Sign out of demo</button>}
       </nav>
     </header>
     <section className="intro">
@@ -218,9 +239,13 @@ export default function LiveWorkbench({ onFixture }) {
             <button disabled={busy}>Apply filters</button>
           </form>
           {busy && <p role="status" className="notice">Loading live data…</p>}
+          {tickets.length > 0 && <div className="controls" aria-label="Queue results">
+            <span aria-live="polite">{tickets.length.toLocaleString('en-US')} of {total.toLocaleString('en-US')} tickets loaded</span>
+            {nextOffset !== null && <button disabled={busy} onClick={loadMore}>Load more tickets</button>}
+          </div>}
           {tickets.length > PAGE_SIZE && <div className="controls" aria-label="Queue pages">
             <button disabled={busy || page === 0} onClick={() => setPage(page - 1)}>Previous page</button>
-            <span>{page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, tickets.length)} of {total} tickets</span>
+            <span>{page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, tickets.length)} of {tickets.length} loaded</span>
             <button disabled={busy || (page + 1) * PAGE_SIZE >= tickets.length} onClick={() => setPage(page + 1)}>Next page</button>
           </div>}
           {!tickets.length && !busy ? <p className="notice">No tickets in this queue.</p> : <table><thead><tr><th>Ticket</th><th>Booking</th><th>Status</th></tr></thead>

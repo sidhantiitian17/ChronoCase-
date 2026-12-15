@@ -131,7 +131,12 @@ test('lead insights open the exact linked ticket in the mocked live HTTP contrac
           terms:['lcd'],count:42,lastWeek:15,wow:180,trend:'UP',bug:null,
           examples:[{id:ticket.id,title:ticket.title,bookingRef:ticket.bookingRef,createdAt:FIXTURE.now}] }],
       }});
-      if (path === '/api/tickets') return route.fulfill({ json:{ items:[], total:0 } });
+      if (path === '/api/tickets') {
+        const offset = new URL(route.request().url()).searchParams.get('offset');
+        if (!offset) return route.fulfill({ json: { items: [{ ...ticket, id: 90212, title: 'First queue page' }], total: 2, nextOffset: 1 } });
+        assert.equal(offset, '1');
+        return route.fulfill({ json: { items: [ticket], total: 2, nextOffset: null } });
+      }
       if (path === '/api/agents') return route.fulfill({ json:{ items:[] } });
       if (path === '/api/tickets/90213') return route.fulfill({ json:ticket });
       throw new Error('Unexpected route: '+path);
@@ -140,6 +145,11 @@ test('lead insights open the exact linked ticket in the mocked live HTTP contrac
     await page.getByRole('button',{name:'Live API'}).click();
     await page.getByLabel('Demo account').selectOption('vikram');
     await page.getByRole('button',{name:'Connect to API'}).click();
+    await page.getByText('1 of 2 tickets loaded', { exact: true }).waitFor();
+    await page.getByRole('button',{name:'Load more tickets', exact:true}).click();
+    await page.getByText('2 of 2 tickets loaded', { exact: true }).waitFor();
+    await page.getByRole('button',{name:/Exact insights sample/}).waitFor();
+    assert.equal(await page.getByRole('button',{name:'Load more tickets', exact:true}).count(), 0);
     await page.getByRole('button',{name:'Insights', exact:true}).click();
     await page.getByText('(fallback, not FastEmbed)',{exact:false}).waitFor();
     await page.getByRole('button',{name:/#90213.*Exact insights sample/}).click();

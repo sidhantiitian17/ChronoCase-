@@ -27,14 +27,14 @@ test('A+D through Next proxy, Fastify and Postgres: own history, isolation, SLA,
   assert.equal(created.dependencies, null);
   assert.deepEqual(created.envelopes, []);
   await assert.rejects(lon.detail(created.id), { status: 404 });
-  assert.ok(!(await lon.list('mine')).items.some(t => t.id === created.id));
+  assert.ok(!(await lon.list('mine', { bookingRef: created.bookingRef })).items.some(t => t.id === created.id));
   const detail = await agent.detail(created.id);
   assert.ok(detail.routing?.ruleId && detail.routing.reason);
   const escalated = await agent.escalate(created.id);
   assert.equal(escalated.queue, 'ESCALATIONS');
   const retry = await agent.escalate(created.id);
   assert.equal(retry.timeline.filter(e => e.type === 'ESCALATED').length, 1);
-  assert.ok((await manager.list('escalations')).items.some(t => t.id === created.id));
+  assert.ok((await manager.list('escalations', { bookingRef: created.bookingRef })).items.some(t => t.id === created.id));
   const claimed = await manager.claim(created.id);
   assert.match(claimed.assignee.name,/Priya/);
   assert.equal((await manager.detail(created.id)).assignee.id, claimed.assignee.id);
@@ -108,4 +108,20 @@ test('B through Next proxy, Fastify and Postgres: urgent regional routing, shift
   const pending = await agent.setStatus(routed.id, { to: 'PENDING', expectedVersion: assigned.version });
   assert.equal(pending.status, 'PENDING');
   assert.equal((await agent.detail(routed.id)).status, 'PENDING');
+});
+
+test('paged live queues preserve totals and return distinct next-page rows', {
+  skip: !enabled || process.env.CHRONOCASE_TEST_PAGINATION !== '1',
+}, async () => {
+  const lead = await actor('vikram');
+  const first = await lead.list('all', { limit: 2 });
+  assert.equal(first.items.length, 2);
+  assert.equal(first.nextOffset, 2);
+  assert.ok(first.total >= 55_000);
+  const second = await lead.list('all', { limit: 2, offset: first.nextOffset });
+  assert.equal(second.items.length, 2);
+  assert.equal(second.total, first.total);
+  assert.equal(second.nextOffset, 4);
+  assert.equal(new Set([...first.items, ...second.items].map(ticket => ticket.id)).size, 4);
+  assert.ok(first.items.at(-1).sla.qscore >= second.items[0].sla.qscore);
 });
