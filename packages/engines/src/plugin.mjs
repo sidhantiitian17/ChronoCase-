@@ -5,7 +5,7 @@ import { jwtVerify } from 'jose';
 import {
   can, normalizeBookingRef, LINK_WINDOW_DAYS, SuggestIntentInput, LinkPreviewInput, ThemesQuery, ExportQuery,
 } from '@chronocase/shared';
-import { getEmbedder } from './embedder.mjs';
+import { embedderStatus, getEmbedder } from './embedder.mjs';
 import { classifyIntent } from './intent.mjs';
 import { resolveContact } from './resolver.mjs';
 import { themes, digest } from './insights.mjs';
@@ -93,7 +93,7 @@ export async function registerEngines(app, { prisma, clock = () => new Date(), j
   app.get('/api/engines/health', wrap(async req => {
     await currentUser(req);
     const e = await getEmbedder();
-    return { embedder: { name: e.name, model: e.model, fallbackReason: e.fallbackReason ?? null }, bands: e.bands, linkWindowDays: LINK_WINDOW_DAYS };
+    return { embedder: { name: e.name, model: e.model, fallbackReason: e.fallbackReason ?? null, state: embedderStatus().state }, bands: e.bands, linkWindowDays: LINK_WINDOW_DAYS };
   }));
 
   app.post('/api/intent/suggest', wrap(async req => {

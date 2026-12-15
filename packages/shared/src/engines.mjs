@@ -16,7 +16,13 @@ export const ENGINE_API = Object.freeze({
 });
 
 export const EngineHealth = z.object({
-  embedder: z.object({ name: z.enum(['fastembed', 'hash-ngram']), model: z.string(), fallbackReason: z.string().nullable() }),
+  embedder: z.object({
+    name: z.enum(['fastembed', 'hash-ngram']),
+    model: z.string(),
+    fallbackReason: z.string().nullable(),
+    // forced (CHRONOCASE_EMBEDDER=hash) | loading | downloading (fallback answers meanwhile) | ready | failed | test
+    state: z.enum(['forced', 'loading', 'downloading', 'ready', 'failed', 'test', 'idle']),
+  }),
   bands: z.object({ auto: z.number(), suggest: z.number() }),
   linkWindowDays: z.number().int(),
 });

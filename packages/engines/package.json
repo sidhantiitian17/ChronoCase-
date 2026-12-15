@@ -11,7 +11,8 @@
   "scripts": {
     "test": "node --test src/*.test.mjs",
     "seed:55k": "node scripts/seed-55k.mjs",
-    "archive": "python3 scripts/archive_parquet.py"
+    "archive": "python3 scripts/archive_parquet.py",
+    "model:download": "node scripts/download-model.mjs"
   },
   "dependencies": {
     "@chronocase/shared": "file:../shared",

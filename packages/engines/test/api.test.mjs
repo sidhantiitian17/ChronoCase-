@@ -19,6 +19,7 @@ test.after(async () => { await closePool(); await ctx.close(); });
 test('health reports the active embedder honestly', async () => {
   const r = await ctx.call('tariq', 'GET', '/api/engines/health', { status: 200, schema: EngineHealth });
   assert.equal(r.body.embedder.name, 'hash-ngram');
+  assert.equal(r.body.embedder.state, 'forced');
   assert.ok(r.body.embedder.fallbackReason);
   await ctx.call(null, 'GET', '/api/engines/health', { status: 401 });
 });
