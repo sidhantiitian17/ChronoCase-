@@ -18,8 +18,10 @@ export async function closePool() { if (pool) { const p = pool; pool = null; awa
  * Builds the COPY statement. COPY takes no bind parameters, so every filter is validated first
  * (ISO timestamps, known statuses) and then quoted with the driver's literal escaping.
  */
-export function exportSql({ from, to, status } = {}, escapeLiteral) {
+export function exportSql({ from, to, status, organizationId } = {}, escapeLiteral) {
   const where = [];
+  // Tenant scope: an organization's export never includes another organization's tickets.
+  if (organizationId) where.push(`a."organizationId" = ${escapeLiteral(String(organizationId))}`);
   const ts = v => {
     const d = new Date(v);
     if (Number.isNaN(d.getTime())) throw new Error('invalid timestamp');

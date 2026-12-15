@@ -20,14 +20,15 @@ async function loads(db, ids) {
   return new Map(rows.map(r => [r.assigneeId, r._count._all]));
 }
 
-export async function listAgents({ prisma, now }) {
-  const agents = await prisma.user.findMany({ where: { role: 'AGENT' }, orderBy: { name: 'asc' } });
+export async function listAgents({ prisma, now, organizationId }) {
+  const agents = await prisma.user.findMany({ where: { organizationId, role: 'AGENT' }, orderBy: { name: 'asc' } });
   const load = await loads(prisma, agents.map(a => a.id));
   return { items: agents.map(a => ({ id: a.id, name: a.name, region: a.region, onShift: isOnShift(a, now), openLoad: load.get(a.id) ?? 0 })) };
 }
 
 export async function routeTicket({ prisma, now, agency, priority }) {
-  const regional = await prisma.user.findMany({ where: { role: 'AGENT', region: agency.region }, orderBy: { name: 'asc' } });
+  // Only the agency's own organization's agents are candidates (tenant isolation).
+  const regional = await prisma.user.findMany({ where: { organizationId: agency.organizationId, role: 'AGENT', region: agency.region }, orderBy: { name: 'asc' } });
   const onShift = regional.filter(a => isOnShift(a, now));
   const { result } = await decision.evaluate({ agentsOnShift: onShift.length, region: agency.region, priority });
   let assignee = null;

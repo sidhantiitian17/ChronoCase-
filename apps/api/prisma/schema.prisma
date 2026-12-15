@@ -78,34 +78,56 @@ enum Visibility {
   INTERNAL
 }
 
+// Tenant. Everything a customer owns hangs off its organization; every query is scoped to the
+// signed-in user's organization. Branding lives here so the product carries no customer's name in code.
+model Organization {
+  id           String   @id @default(cuid())
+  slug         String   @unique
+  name         String
+  productName  String   @default("ChronoCase")
+  logoUrl      String?
+  primaryColor String   @default("#1F4E79")
+  accentColor  String   @default("#E07A1F")
+  createdAt    DateTime @default(now())
+  agencies     Agency[]
+  users        User[]
+}
+
 model Agency {
-  id        String        @id @default(cuid())
-  code      String        @unique
-  name      String
-  region    Region
-  tier      Tier
-  createdAt DateTime      @default(now())
-  users     User[]
-  cases     BookingCase[]
-  tickets   Ticket[]
+  id             String        @id @default(cuid())
+  organizationId String
+  organization   Organization  @relation(fields: [organizationId], references: [id])
+  code           String
+  name           String
+  region         Region
+  tier           Tier
+  createdAt      DateTime      @default(now())
+  users          User[]
+  cases          BookingCase[]
+  tickets        Ticket[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId])
 }
 
 model User {
-  id         String          @id @default(cuid())
-  email      String          @unique
-  name       String
-  role       Role
-  agencyId   String?
-  agency     Agency?         @relation(fields: [agencyId], references: [id])
-  region     Region?
-  skills     String[]
-  shiftStart Int? // UTC hour the shift starts, inclusive
-  shiftEnd   Int? // UTC hour the shift ends, exclusive
-  createdAt  DateTime        @default(now())
-  requested  Ticket[]        @relation("requester")
-  assigned   Ticket[]        @relation("assignee")
-  comments   TicketComment[]
-  events     CaseEvent[]
+  id             String          @id @default(cuid())
+  organizationId String
+  organization   Organization    @relation(fields: [organizationId], references: [id])
+  email          String          @unique
+  name           String
+  role           Role
+  agencyId       String?
+  agency         Agency?         @relation(fields: [agencyId], references: [id])
+  region         Region?
+  skills         String[]
+  shiftStart     Int? // UTC hour the shift starts, inclusive
+  shiftEnd       Int? // UTC hour the shift ends, exclusive
+  createdAt      DateTime        @default(now())
+  requested      Ticket[]        @relation("requester")
+  assigned       Ticket[]        @relation("assignee")
+  comments       TicketComment[]
+  events         CaseEvent[]
 }
 
 /// The stateful parent: one per (agency, booking reference). References never link across agencies.
@@ -159,6 +181,9 @@ model Ticket {
 
   @@index([agencyId, status])
   @@index([queue, status])
+  @@index([assigneeId, status])
+  @@index([status, qscore(sort: Desc), id])
+  @@index([qscore(sort: Desc), id])
 }
 
 model TicketComment {

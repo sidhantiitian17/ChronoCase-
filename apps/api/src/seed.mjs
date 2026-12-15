@@ -10,6 +10,7 @@ import { resetSimulation } from './simulation.mjs';
 import { sweepSla, refreshQscores } from './sweep.mjs';
 
 const NOW = new Date(FIXTURE.now);
+export const DEMO_ORG = Object.freeze({ id: 'org_tbo', slug: 'tbo', name: 'TBO.com', productName: 'ChronoCase' });
 const at = minutes => new Date(NOW.getTime() + minutes * 60_000);
 
 export async function seed(prisma) {
@@ -17,15 +18,18 @@ export async function seed(prisma) {
   await prisma.$transaction([
     prisma.caseEvent.deleteMany(), prisma.envelopeMessage.deleteMany(), prisma.envelopeParticipant.deleteMany(),
     prisma.envelopeChannel.deleteMany(), prisma.ticketComment.deleteMany(), prisma.ticket.deleteMany(),
-    prisma.bookingCase.deleteMany(), prisma.user.deleteMany(), prisma.agency.deleteMany(),
+    prisma.bookingCase.deleteMany(), prisma.user.deleteMany(), prisma.agency.deleteMany(), prisma.organization.deleteMany(),
   ]);
+
+  // The demo tenant. Customer names, branding, agencies and staff are data, never code.
+  const org = await prisma.organization.create({ data: { id: DEMO_ORG.id, slug: DEMO_ORG.slug, name: DEMO_ORG.name, productName: DEMO_ORG.productName } });
 
   const agencies = {};
   for (const [code, a] of Object.entries(FIXTURE.agencies)) {
     // Stable ids so tokens and the web app survive a demo reset (POST /api/sim/reset).
-    agencies[code] = await prisma.agency.create({ data: { id: `agency_${code.toLowerCase()}`, code, name: a.name, region: a.region, tier: a.tier } });
+    agencies[code] = await prisma.agency.create({ data: { id: `agency_${code.toLowerCase()}`, organizationId: org.id, code, name: a.name, region: a.region, tier: a.tier } });
   }
-  const user = data => prisma.user.create({ data: { id: `user_${data.email.split('@')[0].replace(/[^a-z0-9]+/gi, '_').toLowerCase()}`, skills: [], ...data } });
+  const user = data => prisma.user.create({ data: { id: `user_${data.email.split('@')[0].replace(/[^a-z0-9]+/gi, '_').toLowerCase()}`, organizationId: org.id, skills: [], ...data } });
   const u = {
     dxb: await user({ email: FIXTURE.users.dxb, name: 'Al Riyadh desk', role: 'REQUESTER', agencyId: agencies.DXB.id }),
     lon: await user({ email: FIXTURE.users.lon, name: 'Britannia desk', role: 'REQUESTER', agencyId: agencies.LON.id }),
@@ -135,7 +139,7 @@ export async function seed(prisma) {
   // Bring the seeded data in line with the SLA rules at the fixture time (breaches auto-escalate).
   const sweep = await sweepSla({ prisma, now: NOW });
   await refreshQscores(prisma, {}, NOW); // closed tickets too, so list order matches the repeat counts
-  return { agencies, users: u, sweep };
+  return { org, agencies, users: u, sweep };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {

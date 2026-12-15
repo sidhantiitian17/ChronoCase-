@@ -17,6 +17,14 @@ stays untouched on `main` as the runnable fallback while this build lands in tes
 
 ## Core ideas
 
+- **Live updates.** Writes and the SLA sweep publish small `ticket.changed` events on an in-process bus;
+  `GET /api/events` streams them (SSE) to viewers in the same organization and agency, and the web
+  app refetches through the normal routes. Polling stays as the fallback. With several API instances,
+  publish through Postgres LISTEN/NOTIFY instead; the stream format stays the same.
+
+- **Tenants.** Organization sits above Agency and staff. Every query carries the signed-in user's
+  organization, so one deployment can serve several customers; branding lives on the Organization row.
+
 - **BookingCase is the parent.** One per (agency, booking reference). Every contact on the same
   booking becomes a ticket under it, so the third refund contact arrives linked to the first two and
   carries a repeat count. References never link across agencies, because the key includes the agency.

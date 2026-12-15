@@ -4,7 +4,7 @@
 //   DATABASE_URL=... node packages/engines/scripts/seed-55k.mjs [--count 55000] [--now 2026-12-17T08:00:00Z]
 //
 // Run apps/api's seed first (agencies and users come from it). Bulk rows use ids from 200001 and are
-// replaced on every run, so the demo seed is never touched. Everything is synthetic.
+// replaced on every run, so the demo seed and its next ticket id (77419) are never touched. Everything is synthetic.
 import pg from 'pg';
 import copyStreams from 'pg-copy-streams';
 import { Readable } from 'node:stream';
@@ -165,7 +165,8 @@ export async function seedBulk({ connectionString = process.env.DATABASE_URL, co
         for (const t of tickets) yield row([`bulkev_${t.id}`, t.bc.id, t.id, 'CREATED', 'PUBLIC', 'Bulk-loaded synthetic ticket', '{"bulk":true}', t.createdAt]);
       })());
 
-    await client.query(`SELECT setval(pg_get_serial_sequence('"Ticket"', 'id'), (SELECT MAX(id) FROM "Ticket"))`);
+    // The Ticket id sequence is left where the API seed put it, so the demo's next new contact still gets
+    // id 77419. Live creation stays below the bulk range unless more than 120K tickets are created.
     await client.query('COMMIT');
     const { rows: [{ n }] } = await client.query('SELECT COUNT(*)::int AS n FROM "Ticket"');
     log(`Seeded ${count} bulk tickets on ${usedCases.length} booking cases in ${Date.now() - started} ms; ${n} tickets in total.`);

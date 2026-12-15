@@ -16,3 +16,14 @@ export async function verifyToken(token, secret) {
   const { payload } = await jwtVerify(token, key(secret), { algorithms: ['HS256'] });
   return payload;
 }
+
+/** A 60-second token that only opens the live-updates stream (EventSource cannot send an Authorization header). */
+export const EVENTS_TICKET_SECONDS = 60;
+export async function signEventsTicket(user, secret) {
+  return new SignJWT({ purpose: 'events' })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setSubject(user.id)
+    .setIssuedAt()
+    .setExpirationTime(`${EVENTS_TICKET_SECONDS}s`)
+    .sign(key(secret));
+}

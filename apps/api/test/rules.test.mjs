@@ -22,7 +22,7 @@ test('sign-in', async () => {
 
 test('status flow and stale versions', async () => {
   const created = await h.call('tariq', 'POST', '/api/tickets', { status: 201, schema: TicketDetail,
-    body: { bookingRef: 'TBOH-55501', title: 'Change guest name', agencyId: (await h.prisma.agency.findUnique({ where: { code: 'RUH' } })).id } });
+    body: { bookingRef: 'TBOH-55501', title: 'Change guest name', agencyId: (await h.prisma.agency.findFirst({ where: { code: 'RUH' } })).id } });
   assert.equal(created.body.status, 'OPEN');
   assert.equal(created.body.intent.source, 'SUGGESTED');
   assert.equal(created.body.intent.code, 'AMENDMENT::NAME_CHANGE');
