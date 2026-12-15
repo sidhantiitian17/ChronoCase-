@@ -15,12 +15,16 @@ and storage. The pitch is that booking linkage, travel-aware SLAs and insights c
 
 ### 1. Multi-tenancy
 
-- **Today (exists):** one organisation. Agencies are isolated inside it, every query filters by
-  agencyId, and another agency's ticket returns 404.
-- **Add:** an `Organization` (tenant) table above Agency. Every table gets a `tenantId`, enforced in two layers:
-  - a Prisma client extension that injects the tenant on every query;
+- **Today (exists):** an `Organization` table above Agency, with name, product name, logo and
+  colours. Agencies and users belong to one organisation, every API query and the engine routes
+  (linking, themes, export) are scoped to it, and `apps/api/test/tenancy.test.mjs` checks that one
+  organisation can't read another's tickets. Inside an organisation, agencies stay isolated and
+  another agency's ticket returns 404. The demo seeds one organisation.
+- **Add:** a second safety layer so a missed `where` can't leak data:
+  - a Prisma client extension that injects the organisation on every query;
   - PostgreSQL row-level security as a backstop, using `SET app.tenant_id` per request.
-- **Tests:** cross-tenant tests mirroring today's cross-agency ones.
+- **Also add:** per-organisation simulation and seed tools (today `POST /api/sim/reset` reseeds the
+  whole database and is open to any staff user while the clock is frozen).
 - **Configuration per tenant:** routing tables (ZEN JDM per tenant), intent taxonomy, regional
   calendars, SLA reserves and branding.
 - **Isolation tiers:** shared database with row-level security by default; a separate schema or

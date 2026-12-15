@@ -37,6 +37,11 @@ use `DATABASE_URL=postgresql://… ./scripts/setup.sh --no-docker`. `--help` lis
 Manual steps, if you'd rather run each piece yourself: see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#running-the-api) and
 [apps/web/README.md](apps/web/README.md).
 
+**Everything in containers (not verified):** `docker compose -f deploy/compose.full.yml --env-file .env up --build`
+runs Postgres, the API and the web app together; see [deploy/README.md](deploy/README.md). Our sandbox has
+no Docker, so neither this nor the Docker step inside `setup.sh` has been run. `setup.sh --no-docker` with
+your own Postgres is the tested path, and CI runs it on every push to a `claude/` or `dot/` branch.
+
 ### Demo accounts (no password)
 
 | Role | Sign in as | Sees |
@@ -65,6 +70,10 @@ The click-by-click script for journeys A to E is in [docs/frontend-demo-runbook.
 Test databases must have `test` in their name, because the suites wipe them. CI runs the API and
 engine suites against Postgres on every push, along with a secret scan.
 
+To time the app on 55K tickets, start it with `./scripts/setup.sh --bulk` and run
+`node scripts/perf.mjs`; results and method are in [docs/PERF.md](docs/PERF.md). The spoken demo
+is in [docs/DEMO-SCRIPT.md](docs/DEMO-SCRIPT.md).
+
 ---
 
 ## Problems 1–6: what's built
@@ -76,14 +85,16 @@ engine suites against Postgres on every push, along with a secret scan.
 | 3 | Side conversations | Supplier and agency threads have their own pinned TO/CC list and a routing address. Each message stores the exact list it went to. Transfer, reassign and unassign never change the recipients. Internal notes and public replies are separate, and requesters never see internal notes or side conversations. | `apps/api` envelopes routes |
 | 4 | SLA & escalation | Backward-pass **slack** = time to min(LCD, check-in) minus regional holiday closures, minus 120 min for a pending Finance or DMC dependency, minus a priority reserve. The bands are HEALTHY, AT_RISK and BREACHED, shown on the queue and swept every minute. Breaches auto-escalate. **Escalate** is its own action (idempotent): it moves the ticket to the Escalation Manager queue and records it on the timeline, and the manager claims it. | `packages/shared` rules, `apps/api` sweep |
 | 5 | Feedback loop | Insights for the week: c-TF-IDF themes over ticket text, week-on-week trend, sample tickets and a suggested link to a known product bug. A 3-bullet digest of a case's linked history is generated with no manual stitching. All of it runs locally, with no paid AI calls. | `packages/engines/src/insights.mjs` |
-| 6 | Data & archival | Tickets persist in PostgreSQL. A lead-only CSV export streams straight from Postgres `COPY` with **no row cap**: 55,011 rows in about 0.1 s. Queue pages stay at about 10 ms at 55K tickets. A DuckDB job copies resolved or closed tickets older than 90 days to ZSTD Parquet, with a manifest. How this scales to near-realtime sync and large extracts is in the data-path doc. | `packages/engines/src/export.mjs`, `packages/engines/scripts/archive_parquet.py`, [docs/DATA-PATH.md](docs/DATA-PATH.md) |
+| 6 | Data & archival | Tickets persist in PostgreSQL. A lead-only CSV export streams straight from Postgres `COPY` with **no row cap**: 55,010 rows (10.3 MB) in about 0.3 s. At 55K tickets queue pages take 20–35 ms and Insights about 15 ms from cache ([measured](docs/PERF.md)). A DuckDB job copies resolved or closed tickets older than 90 days to ZSTD Parquet, with a manifest. How this scales to near-realtime sync and large extracts is in the data-path doc. | `packages/engines/src/export.mjs`, `packages/engines/scripts/archive_parquet.py`, [docs/DATA-PATH.md](docs/DATA-PATH.md) |
 | 7 | Roles & access | Requester, Agent, Escalation Manager and Lead, enforced on the server for every route. A requester asking for another agency's ticket gets 404, so its existence is never revealed. Every request is validated against shared zod schemas. | `packages/shared/src/transitions.mjs` |
 
 Measured numbers come from our integration runs on synthetic data (55,010 tickets, a laptop-class container), not from a
 production benchmark. Evidence for each journey is in [docs/frontend-demo-runbook.md](docs/frontend-demo-runbook.md).
 
-**Not built (stated honestly):** live push of queue changes (the queue refreshes after each action;
-SSE design is in DATA-PATH), production sign-in, sending real email, and multi-tenant SaaS.
+**Not built (stated honestly):** production sign-in, sending real email, self-serve sign-up for new
+companies, and billing. The API already has an `Organization` above agencies and scopes every query
+to it, and it pushes ticket changes over Server-Sent Events ([API.md](docs/API.md)); the demo seeds one
+organisation.
 
 ---
 
@@ -99,8 +110,9 @@ The organisers asked us to state these:
    go to the nearest labelled example by sentence embedding (FastEmbed `bge-small-en-v1.5`, on CPU). The
    result says which method decided, and staff can override it. If the model can't be downloaded, a hashed
    n-gram embedder takes over, and `/api/engines/health` says so.
-4. **Single-tenant TBO organisation.** One TBO org with isolated agencies inside it. Multi-tenant hosting
-   for other companies is roadmap, not built.
+4. **One seeded organisation.** The demo seeds TBO.com with isolated agencies inside it. The data
+   model and every API query are already scoped per organisation, but onboarding other companies
+   (sign-up, SSO, billing) is roadmap, not built.
 
 ---
 
@@ -162,7 +174,7 @@ per month, read on 15 Dec 2026):
 | Automated AI resolutions | **$2.00** each beyond the plan's allowance | not needed for the brief's scope |
 | Workforce / availability routing | Workforce Engagement add-on **$50** | built in: shift- and load-aware ZEN routing |
 | Linking by TBOH | third-party marketplace app | built in, first-class |
-| Higher API limits | add-on, price on request | no artificial limits; the 55K export streams in about 0.1 s |
+| Higher API limits | add-on, price on request | no artificial limits; the 55K export streams in about 0.3 s |
 | Extra storage / archive | add-on, price on request | Parquet archive at about 0.97 MB per 45K tickets |
 
 For a 50-agent desk on the Zendesk route that comes to **$215 per agent per month**, about **$10,750 a month**,
