@@ -2,13 +2,15 @@ import { registerEngines, resolveForCreate } from '@chronocase/engines/plugin';
 import { classifyIntent } from '@chronocase/engines';
 // ChronoCase API. Routes follow packages/shared/src/api.mjs; bodies follow its zod schemas.
 import Fastify from 'fastify';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import {
   LoginInput, CreateTicketInput, TicketQuery, AssignInput, StatusInput, EscalateInput, TransferInput, DependenciesInput, SimClockInput, SimOutageInput, CALENDARS, IntentInput,
   CommentInput, OpenEnvelopeInput, EnvelopeMessageInput, can, canTransition, GENERIC_TARGETS, normalizeBookingRef,
 } from '@chronocase/shared';
-import { HttpError, badRequest, unauthorized, forbidden, notFound, conflict } from './errors.mjs';
-import { signToken, verifyToken } from './auth.mjs';
+import { HttpError, badRequest, unauthorized, forbidden, notFound, conflict, tooManyRequests, unavailable } from './errors.mjs';
+import { signToken, verifyToken, signEventsTicket, EVENTS_TICKET_SECONDS } from './auth.mjs';
+import { createEventBus, streamEvents } from './events.mjs';
+import { createRateLimiter } from './ratelimit.mjs';
 import { routeTicket, listAgents } from './routing.mjs';
 import { computeSla, storedSla } from './sla.mjs';
 import { sweepSla, refreshQscores } from './sweep.mjs';
@@ -36,30 +38,109 @@ const ticketId = raw => {
   return Number(raw);
 };
 
-export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://localhost:3000' }) {
+// Error codes for errors Fastify raises itself (bad JSON, body too large, wrong content type).
+const FRAMEWORK_CODES = { 400: 'BAD_REQUEST', 404: 'NOT_FOUND', 413: 'PAYLOAD_TOO_LARGE', 415: 'UNSUPPORTED_MEDIA_TYPE' };
+const SAFE_REQUEST_ID = /^[A-Za-z0-9._:-]{1,64}$/;
+
+// Headers for a JSON API that is never framed and never cached by a browser.
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cache-Control': 'no-store',
+};
+
+// Mutating routes publish a live event for the ticket they changed (after the response is sent).
+const LIVE_ROUTES = new Set(['/api/tickets', '/api/envelopes/:envelopeId/messages', '/api/tickets/:id/escalate', '/api/tickets/:id/claim',
+  '/api/tickets/:id/assign', '/api/tickets/:id/transfer', '/api/tickets/:id/dependencies', '/api/tickets/:id/status',
+  '/api/tickets/:id/intent', '/api/tickets/:id/comments', '/api/tickets/:id/envelopes']);
+const liveReason = route => route === '/api/tickets' ? 'created' : route.startsWith('/api/envelopes') ? 'envelope-message' : route.split('/').pop();
+
+/**
+ * @param {object} opts
+ * @param {string} [opts.webOrigin] browser origins allowed by CORS, comma separated (WEB_ORIGIN)
+ * @param {boolean|object} [opts.logger] Fastify/pino logger options; false in tests
+ * @param {{perIp:number, perEmail:number, windowMs:number}} [opts.loginLimit] sign-in rate limit
+ * @param {boolean} [opts.hsts] send Strict-Transport-Security (only behind HTTPS)
+ * @param {boolean|string} [opts.trustProxy] honour X-Forwarded-For from a known proxy
+ */
+export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://localhost:3000', logger = false,
+  loginLimit = { perIp: 60, perEmail: 20, windowMs: 60_000 }, hsts = false, trustProxy = false }) {
   if (!jwtSecret || jwtSecret.length < 32) throw new Error('JWT_SECRET is required (at least 32 characters; try: openssl rand -hex 32)');
-  const app = Fastify({ logger: false });
+  const app = Fastify({
+    logger,
+    trustProxy,
+    bodyLimit: 256 * 1024,
+    // Keep a caller's X-Request-Id when it is safe to log, otherwise make one; it is returned on every response.
+    genReqId: req => { const given = req.headers['x-request-id']; return typeof given === 'string' && SAFE_REQUEST_ID.test(given) ? given : randomUUID(); },
+  });
+  const origins = new Set(String(webOrigin).split(',').map(o => o.trim()).filter(Boolean));
+  const allowedOrigin = req => (origins.has(req.headers.origin) ? req.headers.origin : null);
+  const bus = createEventBus();
+  app.decorate('bus', bus);
+  let shuttingDown = false;
+  const openStreams = new Set();
+  app.decorate('markShuttingDown', () => { shuttingDown = true; for (const close of openStreams) close(); });
 
   app.addHook('onRequest', async (req, reply) => {
-    reply.header('Access-Control-Allow-Origin', webOrigin);
-    reply.header('Access-Control-Allow-Headers', 'Authorization, Content-Type');
-    reply.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    if (req.method === 'OPTIONS') return reply.code(204).send();
+    reply.header('X-Request-Id', req.id);
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) reply.header(name, value);
+    if (hsts) reply.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    const origin = allowedOrigin(req);
+    reply.header('Vary', 'Origin');
+    if (origin) {
+      reply.header('Access-Control-Allow-Origin', origin);
+      reply.header('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Request-Id');
+      reply.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      reply.header('Access-Control-Expose-Headers', 'X-Request-Id, Retry-After');
+      reply.header('Access-Control-Max-Age', '600');
+    }
+    if (req.method === 'OPTIONS') return reply.code(origin ? 204 : 403).send();
   });
 
+  const errorBody = (req, code, message) => ({ error: { code, message, requestId: req.id } });
   app.setErrorHandler((err, req, reply) => {
-    if (err instanceof HttpError) return reply.code(err.status).send({ error: { code: err.code, message: err.message } });
-    if (err.validation || err.statusCode === 400) return reply.code(400).send({ error: { code: 'BAD_REQUEST', message: err.message } });
-    req.log?.error?.(err);
-    return reply.code(500).send({ error: { code: 'BAD_REQUEST', message: 'Unexpected server error' } });
+    if (err instanceof HttpError) return reply.code(err.status).send(errorBody(req, err.code, err.message));
+    const status = err.statusCode;
+    if (err.validation || FRAMEWORK_CODES[status]) return reply.code(status ?? 400).send(errorBody(req, FRAMEWORK_CODES[status] ?? 'BAD_REQUEST', err.message));
+    req.log.error({ err }, 'unhandled error');
+    return reply.code(500).send(errorBody(req, 'INTERNAL', 'Unexpected server error'));
   });
+  app.setNotFoundHandler((req, reply) => reply.code(404).send(errorBody(req, 'NOT_FOUND', 'No such route')));
+
+  // Live events: remember which ticket a successful write touched, publish once the response is out.
+  app.addHook('onSend', async (req, reply, payload) => {
+    const route = req.routeOptions?.url;
+    if (req.method !== 'POST' || reply.statusCode >= 300 || !LIVE_ROUTES.has(route)) return payload;
+    let id = req.params?.id ? Number(req.params.id) : null;
+    if (!id && typeof payload === 'string') { try { id = JSON.parse(payload).id ?? null; } catch { /* not JSON */ } }
+    if (id) req.liveTicket = { id, reason: liveReason(route) };
+    return payload;
+  });
+  app.addHook('onResponse', async req => {
+    if (req.liveTicket) await publishTicket(req.liveTicket.id, req.liveTicket.reason).catch(err => req.log.warn({ err }, 'live event failed'));
+  });
+  async function publishTicket(id, reason) {
+    const t = await prisma.ticket.findUnique({ where: { id }, select: { id: true, agencyId: true, version: true, status: true, queue: true,
+      slaState: true, agency: { select: { organizationId: true } } } });
+    if (!t) return;
+    bus.publish({ type: 'ticket.changed', organizationId: t.agency.organizationId, ticketId: t.id, agencyId: t.agencyId,
+      version: t.version, status: t.status, queue: t.queue, slaState: t.slaState, reason });
+  }
 
   async function currentUser(req) {
     const header = req.headers.authorization ?? '';
     const token = header.startsWith('Bearer ') ? header.slice(7) : null;
     if (!token) throw unauthorized();
+    return userFromToken(token);
+  }
+
+  async function userFromToken(token, purpose) {
     let payload;
     try { payload = await verifyToken(token, jwtSecret); } catch { throw unauthorized('Session expired or invalid'); }
+    if ((payload.purpose ?? null) !== (purpose ?? null)) throw unauthorized('Session expired or invalid'); // an events ticket is not a session
     const user = await prisma.user.findUnique({ where: { id: payload.sub }, include: { agency: true, organization: true } });
     if (!user) throw unauthorized();
     return user;
@@ -84,10 +165,36 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
 
   const respond = async (db, user, id) => detail(await visibleTicket(db, user, id), user, clock());
 
-  app.get('/api/health', async () => ({ ok: true }));
+  // ---- Health, readiness and live updates --------------------------------------------------------
+  app.get('/api/health', async () => ({ ok: true })); // liveness: the process answers
+  app.get('/api/ready', async (req, reply) => {
+    const database = await prisma.$queryRaw`SELECT 1`.then(() => true, () => false);
+    const ok = database && !shuttingDown;
+    return reply.code(ok ? 200 : 503).send({ ok, checks: { database, shuttingDown } });
+  });
+
+  app.post('/api/events/ticket', async req => {
+    const user = await currentUser(req);
+    return { ticket: await signEventsTicket(user, jwtSecret), expiresInSeconds: EVENTS_TICKET_SECONDS };
+  });
+  app.get('/api/events', async (req, reply) => {
+    if (shuttingDown) throw unavailable('Server is restarting; reconnect in a moment');
+    const ticket = typeof req.query?.ticket === 'string' ? req.query.ticket : null;
+    const user = ticket ? await userFromToken(ticket, 'events') : await currentUser(req);
+    streamEvents({ bus, user, req, reply, origin: allowedOrigin(req),
+      onOpen: close => { openStreams.add(close); req.raw.on('close', () => openStreams.delete(close)); } });
+  });
+  app.addHook('onClose', async () => { for (const close of openStreams) close(); });
 
   // ---- SLA sweep and demo Simulation drawer -------------------------------------------------
-  const sweep = () => sweepSla({ prisma, now: clock() });
+  const refreshAll = (organizationId, reason) => bus.publish({ type: 'refresh', organizationId, reason });
+  const sweep = async () => {
+    const result = await sweepSla({ prisma, now: clock() });
+    for (const id of new Set([...result.slaChanged, ...result.autoEscalated])) {
+      await publishTicket(id, result.autoEscalated.includes(id) ? 'auto-escalated' : 'sla-changed');
+    }
+    return result;
+  };
   app.decorate('sweep', sweep);
   const requireStaff = user => { if (user.role === 'REQUESTER') throw forbidden(); };
   const requireFrozen = () => { if (!clock.frozen) throw conflict('Simulation needs a frozen clock (set CLOCK_NOW)'); };
@@ -100,24 +207,35 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     requireFrozen();
     const { now, advanceMinutes } = parse(SimClockInput, req.body);
     clock.set(now ?? new Date(clock().getTime() + advanceMinutes * 60_000).toISOString());
-    return simState({ sweep: await sweep() });
+    const state = simState({ sweep: await sweep() });
+    refreshAll(null, 'clock');
+    return state;
   });
   app.post('/api/sim/outages', async req => {
     requireStaff(await currentUser(req));
     requireFrozen();
     addOutage(parse(SimOutageInput, req.body));
-    return simState({ sweep: await sweep() });
+    const state = simState({ sweep: await sweep() });
+    refreshAll(null, 'outage');
+    return state;
   });
   app.post('/api/sim/reset', async req => {
     requireStaff(await currentUser(req));
     requireFrozen();
     clock.reset();
     await seed(prisma); // also clears outages and runs the first sweep
+    refreshAll(null, 'reset');
     return simState();
   });
 
-  app.post('/api/auth/login', async req => {
+  // Sign-in is rate limited per client address and per account, so guessing demo emails is slow.
+  const loginByIp = createRateLimiter({ limit: loginLimit.perIp, windowMs: loginLimit.windowMs });
+  const loginByEmail = createRateLimiter({ limit: loginLimit.perEmail, windowMs: loginLimit.windowMs });
+  app.post('/api/auth/login', async (req, reply) => {
     const { email } = parse(LoginInput, req.body);
+    for (const check of [loginByIp.hit(req.ip), loginByEmail.hit(email.toLowerCase())]) {
+      if (!check.ok) { reply.header('Retry-After', String(check.retryAfterSeconds)); throw tooManyRequests(); }
+    }
     const user = await prisma.user.findUnique({ where: { email: email.toLowerCase() }, include: { agency: true, organization: true } });
     if (!user) throw unauthorized('Unknown demo account');
     return { token: await signToken(user, jwtSecret), user: userPublic(user) };
@@ -446,7 +564,9 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     const user = await currentUser(req);
     require(user, 'envelope:write');
     const { body } = parse(EnvelopeMessageInput, req.body);
-    const envelope = await prisma.envelopeChannel.findFirst({ where: { id: String(req.params.envelopeId), ticket: { agency: { organizationId: user.organizationId } } }, include: { participants: true } });
+    const envelopeId = String(req.params.envelopeId);
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(envelopeId)) throw notFound('Side conversation not found');
+    const envelope = await prisma.envelopeChannel.findFirst({ where: { id: envelopeId, ticket: { agency: { organizationId: user.organizationId } } }, include: { participants: true } });
     if (!envelope) throw notFound('Side conversation not found');
     const ticket = await visibleTicket(prisma, user, envelope.ticketId, TICKET_INCLUDE);
     const recipients = envelope.participants.filter(p => p.isPinned).map(p => p.email).sort();

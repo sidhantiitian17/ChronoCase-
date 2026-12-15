@@ -37,14 +37,52 @@ can take the product name, logo and colours from there instead of hard-coding th
 
 ## Errors
 
-`{ "error": { "code", "message" } }` with 400 invalid input, 401 not signed in, 403 role not allowed,
-404 ticket missing or outside the requester's agency, 409 stale version or a transition that isn't allowed.
+`{ "error": { "code", "message", "requestId" } }`. Codes: 400 `BAD_REQUEST` (invalid input or JSON),
+401 `UNAUTHORIZED`, 403 `FORBIDDEN` (role not allowed), 404 `NOT_FOUND` (ticket missing, outside the
+requester's agency or another organization, or no such route), 409 `CONFLICT` (stale version or a
+transition that isn't allowed), 413 `PAYLOAD_TOO_LARGE` (bodies are capped at 256 KB), 415
+`UNSUPPORTED_MEDIA_TYPE`, 429 `RATE_LIMITED` (with `Retry-After`), 500 `INTERNAL` (no internal detail),
+503 `UNAVAILABLE`. Every response carries `X-Request-Id`; a caller may send its own (letters, digits,
+`._:-`, up to 64 characters). Quote it when reporting a problem; it is on every server log line.
+
+## Production behaviour
+
+- **Sign-in rate limit:** per client address (`LOGIN_LIMIT_PER_IP`, default 60 a minute) and per account
+  (`LOGIN_LIMIT_PER_EMAIL`, default 20 a minute). Over the limit: 429 with `Retry-After` in seconds.
+- **CORS:** only the origins in `WEB_ORIGIN` (comma separated) get CORS headers; a preflight from any
+  other origin gets 403.
+- **Headers:** `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, a deny-all CSP and
+  `Cache-Control: no-store` on every response; `Strict-Transport-Security` when `HSTS=1` (HTTPS only).
+- **Logs:** JSON lines (pino) at `LOG_LEVEL`, one per request with its id, method, path, status and
+  time. Authorization headers and query strings (where the events ticket travels) are never logged.
+- **Health:** `GET /api/health` answers while the process is up (liveness). `GET /api/ready` checks the
+  database and answers 503 while it is unreachable or the server is stopping (readiness).
+- **Shutdown:** on SIGTERM or SIGINT the server reports not ready, closes live streams, lets requests
+  and the running SLA sweep finish, and disconnects from the database (10 s at most).
+
+## Live updates (Server-Sent Events)
+
+1. `POST /api/events/ticket` (signed in) returns `{ ticket, expiresInSeconds: 60 }`. The ticket only
+   opens the stream; it is refused everywhere else.
+2. `new EventSource('/api/events?ticket=' + ticket)` (or send the normal `Authorization` header with a
+   streaming fetch). The server sends `retry: 5000` and a comment every 25 s to keep proxies open.
+3. Events (`LiveEvent` in packages/shared), named by `event:`:
+   - `ticket.changed`: `{ id, at, ticketId, agencyId, version, status, queue, slaState, reason }`, where
+     `reason` is `created`, `escalate`, `claim`, `assign`, `transfer`, `dependencies`, `status`,
+     `intent`, `comments`, `envelopes`, `envelope-message`, `sla-changed` or `auto-escalated`.
+     Refetch that ticket and the visible list; no ticket text is sent.
+   - `refresh`: `{ id, at, reason }` with `clock`, `outage` or `reset` from the demo drawer. Refetch everything.
+4. Each viewer gets only events from their organization, and a requester only their agency's tickets.
+5. On error or disconnect, get a new ticket and reconnect, and keep polling the lists (for example every
+   30 s) as the fallback. Events are not replayed after a reconnect, so refetch once on reconnect.
 
 ## Endpoints
 
 | Method and path | Who | What |
 |---|---|---|
-| `POST /api/auth/login`, `GET /api/me` | anyone | demo sign-in, current user |
+| `POST /api/auth/login`, `GET /api/me` | anyone | demo sign-in (rate limited), current user with organization and branding |
+| `GET /api/health`, `GET /api/ready` | anyone | liveness; readiness (database reachable, not stopping) |
+| `POST /api/events/ticket`, `GET /api/events` | signed in | live updates over Server-Sent Events (see above) |
 | `GET /api/tickets?view=triage\|mine\|queue\|escalations\|all` | signed in | lists, highest Q-score first; requesters always get only their agency. Filters: `queue`, `status`, `region`, `intent` (L1 or L1::L2), `bookingRef` (linked-case view). Paged: `limit` (1 to 500, default 200) and `offset`; the reply has `total` and `nextOffset` (null on the last page) |
 | `POST /api/tickets` | requester, agent | create; classifies intent if none picked, links by booking reference or similarity, routes, computes SLA |
 | `GET /api/tickets/:id` | signed in | detail; requesters get public timeline entries and public comments only, no routing, no side conversations |

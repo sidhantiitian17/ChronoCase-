@@ -23,5 +23,8 @@ export const API = Object.freeze({
   simReset: { method: 'POST', path: '/api/sim/reset' }, // -> SimState (re-seeds the demo data, resets clock and outages)
   slaSweep: { method: 'POST', path: '/api/ops/sla-sweep' }, // -> SweepResult (staff; the server also sweeps every minute)
   agents: { method: 'GET', path: '/api/agents' }, // -> AgentList (staff only)
-  health: { method: 'GET', path: '/api/health' },
+  health: { method: 'GET', path: '/api/health' }, // liveness: the process is up
+  ready: { method: 'GET', path: '/api/ready' }, // -> Readiness (503 while the database is unreachable or the server is stopping)
+  eventsTicket: { method: 'POST', path: '/api/events/ticket' }, // -> EventsTicket (60 s token for EventSource)
+  events: { method: 'GET', path: '/api/events' }, // text/event-stream of LiveEvent; ?ticket= or Authorization header
 });

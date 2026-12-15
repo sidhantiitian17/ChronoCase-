@@ -6,8 +6,11 @@ import { ROLES, STATUSES, PRIORITIES, SLA_STATES, REGIONS, AGENCY_TIERS, QUEUES,
 const iso = z.string().datetime({ offset: true });
 const email = z.string().email();
 
+export const ERROR_CODES = /** @type {const} */ (['BAD_REQUEST', 'UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND', 'CONFLICT',
+  'PAYLOAD_TOO_LARGE', 'UNSUPPORTED_MEDIA_TYPE', 'RATE_LIMITED', 'INTERNAL', 'UNAVAILABLE']);
+/** Every error: { error: { code, message, requestId? } }. Quote requestId when reporting a problem. */
 export const ErrorBody = z.object({
-  error: z.object({ code: z.enum(['BAD_REQUEST', 'UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND', 'CONFLICT']), message: z.string() }),
+  error: z.object({ code: z.enum(ERROR_CODES), message: z.string(), requestId: z.string().optional() }),
 });
 
 export const LoginInput = z.object({ email });
@@ -189,3 +192,15 @@ export const SimClockInput = z.object({ now: iso.optional(), advanceMinutes: z.n
   .refine(v => (v.now === undefined) !== (v.advanceMinutes === undefined), 'give exactly one of now or advanceMinutes');
 export const SimOutageInput = z.object({ region: z.enum(REGIONS), name: z.string().min(1).max(120), start: iso, end: iso })
   .refine(v => Date.parse(v.end) > Date.parse(v.start), 'end must be after start');
+
+// ---- Live updates (GET /api/events, Server-Sent Events) -------------------------------------
+/** POST /api/events/ticket: a short-lived token for EventSource, which cannot send headers. */
+export const EventsTicket = z.object({ ticket: z.string(), expiresInSeconds: z.number().int().positive() });
+/** One SSE message. ticket.changed: refetch that ticket and the lists. refresh: refetch everything (demo clock, reset, outage). */
+export const LiveEvent = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('ticket.changed'), id: z.number().int(), at: iso, ticketId: z.number().int(), agencyId: z.string(),
+    version: z.number().int(), status: z.enum(STATUSES), queue: z.enum(QUEUES), slaState: z.enum(SLA_STATES),
+    reason: z.string() }),
+  z.object({ type: z.literal('refresh'), id: z.number().int(), at: iso, reason: z.string() }),
+]);
+export const Readiness = z.object({ ok: z.boolean(), checks: z.object({ database: z.boolean(), shuttingDown: z.boolean() }) });
