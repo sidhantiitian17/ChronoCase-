@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { FIXTURE } from '@chronocase/shared';
+import { API, FIXTURE } from '@chronocase/shared';
 
 const enabled = process.env.CHRONOCASE_DISPOSABLE_DB === '1';
 function start() {
@@ -81,7 +81,7 @@ test('live C: transfer persists envelope TO/CC and existing message recipient sn
     assert.match(before, /AGENCY/);
     await detail.getByLabel('Transfer queue').selectOption('MEA_OPS');
     await detail.getByRole('button', { name: 'Transfer ticket', exact: true }).click();
-    await detail.getByText(/Unassigned.*MEA OPS|Elena.*MEA OPS|Omar.*MEA OPS/).first().waitFor();
+    await detail.getByText(/Unassigned.*MEA OPS|Elena.*MEA OPS|Omar.*MEA OPS/i).first().waitFor();
     assert.equal(await envelopes.innerText(), before);
     const supplier = envelopes.locator('.envelope').filter({ hasText: 'SUPPLIER' });
     await supplier.getByLabel('Reply in supplier thread').fill('Synthetic post-transfer reply');
@@ -111,11 +111,11 @@ test('live B: urgent ticket routes to a regional owner, then can be unassigned',
     await login(page, 'elena');
     await filterBooking(page, 'TBOH-66002');
     await page.getByRole('button', { name: new RegExp(title) }).click();
-    await detail.getByText(/Tariq.*MEA OPS/).first().waitFor();
+    await detail.getByText(/Tariq.*MEA OPS/i).first().waitFor();
     assert.match(await detail.getByText(/Routing:/).innerText(), /URGENT/i);
     await detail.getByLabel('Assignee', { exact: true }).selectOption('');
     await detail.getByRole('button', { name: 'Save assignment' }).click();
-    await detail.getByText(/Unassigned.*MEA OPS/).first().waitFor();
+    await detail.getByText(/Unassigned.*MEA OPS/i).first().waitFor();
   } finally { await browser.close(); }
 });
 
@@ -187,5 +187,68 @@ test('live branding uses the signed-in organization and restores the sign-in ide
     await page.waitForFunction(name=>document.title.startsWith(name), branding.name);
     assert.equal(await page.locator('main.workspace-main').evaluate(node=>
       getComputedStyle(node).getPropertyValue('--brand-accent').trim()), branding.accent);
+  } finally { await browser.close(); }
+});
+
+test('live stream updates a second signed-in queue without waiting for polling', {
+  skip: !enabled || !API.events,
+  timeout: 50_000,
+}, async () => {
+  const { page: viewer, browser } = await start();
+  try {
+    const streamResponse = viewer.waitForResponse(response => new URL(response.url()).pathname === '/api/events');
+    await login(viewer, 'elena');
+    const stream = await streamResponse;
+    await viewer.getByText('Live updates connected', { exact: true }).waitFor();
+    const bookingRef = 'TBOH-90213';
+    await filterBooking(viewer, bookingRef);
+    const row = viewer.getByRole('row').filter({ hasText: '#90213' });
+    await row.getByText('PENDING', { exact: true }).waitFor();
+
+    const actor = await browser.newPage({ timezoneId:'UTC' });
+    await actor.goto(viewer.url());
+    await actor.getByRole('button', { name: 'Live API' }).click();
+    await login(actor, 'tariq');
+    await filterBooking(actor, bookingRef);
+    await actor.getByRole('button', { name: /#90213/ }).click();
+    const detail = actor.getByRole('complementary', { name: 'Live ticket detail' });
+    await detail.getByLabel('Change status').selectOption('OPEN');
+    await detail.getByRole('button', { name: 'Save status' }).click();
+    await detail.getByText('OPEN', { exact: true }).waitFor();
+
+    await viewer.bringToFront();
+    try { await row.getByText('OPEN', { exact: true }).waitFor({ timeout: 8_000 }); }
+    catch (failure) {
+      const enc = (await stream.allHeaders())['content-encoding'] ?? 'identity';
+      console.log('Stream response encoding:', enc, '; viewer visibility:', await viewer.evaluate(()=>document.visibilityState));
+      throw failure;
+    }
+  } finally { await browser.close(); }
+});
+
+test('live tenant configuration names drive filter and transfer choices', { skip: !enabled || !API.orgConfig }, async () => {
+  const { page, browser, detail } = await start();
+  try {
+    const response = page.waitForResponse(result => new URL(result.url()).pathname === '/api/org/config');
+    await login(page, 'elena');
+    const r = await response;
+    assert.ok(r.ok());
+    const config = await r.json();
+    assert.ok(config.queues.some(queue => queue.kind === 'TEAM') && config.regions.length);
+    const names = locator => locator.locator('option').evaluateAll(options => options
+      .filter(option=>option.value).map(option=>[option.value, option.label]));
+    const teamFilter = page.getByLabel('Team queue', { exact:true });
+    await teamFilter.locator('option').filter({hasText:config.queues.find(queue=>queue.kind==='TEAM').name}).first().waitFor({state:'attached'});
+    assert.deepEqual(await names(teamFilter), config.queues.filter(queue=>queue.kind==='TEAM').map(queue=>[queue.code,queue.name]));
+    assert.deepEqual(await names(page.getByLabel('Region', { exact:true })), config.regions.map(region=>[region.code,region.name]));
+    await filterBooking(page, 'TBOH-90213');
+    await page.getByRole('button',{name:/#90213/}).click();
+    const transfer = detail.getByLabel('Transfer queue', {exact:true});
+    await transfer.waitFor();
+    assert.deepEqual(await names(transfer), config.queues.filter(queue=>queue.code!=='ESCALATIONS').map(queue=>[queue.code,queue.name]));
+    await login(page,'dxb');
+    await page.getByLabel('Title', {exact:true}).fill('Draft from the previous demo account');
+    await login(page,'lon');
+    assert.equal(await page.getByLabel('Title', {exact:true}).inputValue(), '');
   } finally { await browser.close(); }
 });

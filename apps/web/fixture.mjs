@@ -53,10 +53,22 @@ export function getEnvelopes(ticket, actor) {
   return actor.role === 'agent' || actor.role === 'manager' ? ticket.envelopes ?? [] : [];
 }
 
+// The offline rehearsal has one scripted move, independent of signed-in tenant data.
+const transferExercise = { from: transferTicket.queue, to: 'SUPPLIER_DISPUTE', label: 'Supplier disputes' };
+export function fixtureTransferDestination(ticket, actor) {
+  return actor.role === 'agent' && ticket.id === transferTicket.id && ticket.queue === transferExercise.from
+    ? transferExercise : null;
+}
+export function fixtureQueueName(code) {
+  return code === transferExercise.to ? transferExercise.label : code?.replaceAll('_',' ') ?? '';
+}
 export function transfer(tickets, id, actor) {
-  return tickets.map(t => t.id === id && actor.role === 'agent' && t.queue === 'MEA_OPS'
-    ? { ...t, queue: 'SUPPLIER_DISPUTE', events: [...t.events, 'Transferred to Supplier disputes'] }
-    : t);
+  return tickets.map(ticket => {
+    const destination = ticket.id === id && fixtureTransferDestination(ticket, actor);
+    return destination
+      ? { ...ticket, queue: destination.to, events: [...ticket.events, 'Transferred to ' + destination.label] }
+      : ticket;
+  });
 }
 
 export function recordPreview(tickets, id, actor, envelopeId, message) {

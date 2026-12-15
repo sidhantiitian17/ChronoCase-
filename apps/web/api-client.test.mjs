@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FIXTURE } from '@chronocase/shared';
-import { apiClient, ApiError } from './api-client.mjs';
+import { API, FIXTURE } from '@chronocase/shared';
+import { apiClient, ApiError, describeApiError } from './api-client.mjs';
 
 test('sends schema-validated same-origin API requests using only the demo-session token', async () => {
   const client = apiClient({ token: 'synthetic', transport: async (url, init) => {
@@ -52,4 +52,28 @@ test('queue list retains the next offset and forwards an explicit page without d
   assert.deepEqual(page, { items: [], total: 55010, nextOffset: 400 });
   assert.throws(() => client.list('all', { offset: -1 }), TypeError);
   assert.throws(() => client.list('all', { limit: 501 }), TypeError);
+});
+
+test('error messages include the server request ID when available', async () => {
+  const client = apiClient({ transport: async () => Response.json({
+    error: { code: 'NOT_FOUND', message: 'Ticket not found', requestId: 'req-311' },
+  }, { status: 404, headers: { 'X-Request-Id': 'req-311' } }) });
+  await assert.rejects(client.detail(77419), error => error.code === 'NOT_FOUND'
+    && error.requestId === 'req-311'
+    && describeApiError(error, 'Failed') === 'Ticket not found (Request ID: req-311)');
+  assert.equal(describeApiError(new Error('Disconnected'), 'Failed'), 'Disconnected');
+});
+
+test('organization configuration accepts tenant-specific codes and preserves the server labels', async () => {
+  const config = {
+    organization:{id:'demo-org',slug:'demo',name:'Demo',branding:{productName:'Demo Desk',logoUrl:null,primaryColor:'#234F43',accentColor:'#587A61'}},
+    regions:[{code:'APJ',name:'Asia-Pacific',offsetMinutes:480,weekendDays:[0,6],holidays:[]}],
+    queues:[{code:'OVERNIGHT_DESK',name:'Overnight desk',kind:'TEAM'}],
+  };
+  const api = apiClient({token:'fake', transport:async (url, request) => {
+    assert.equal(url, '/api/org/config');
+    assert.equal(request.headers.Authorization, 'Bearer fake');
+    return Response.json(config);
+  }});
+  assert.deepEqual(await api.orgConfig(), API.orgConfig ? config : null);
 });

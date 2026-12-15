@@ -81,6 +81,7 @@ test('live frontend reads the shared schema and escalates through the HTTP contr
       }
       assert.equal(req.headers().authorization, 'Bearer fixture-token');
       if (path === '/api/tickets') return route.fulfill({ json: { items: [t], total: 1 } });
+      if (path === '/api/events' || path === '/api/org/config') return route.fulfill({ status: 404, body: '' });
       if (path === '/api/agents') return route.fulfill({ json: { items: [] } });
       if (path === '/api/tickets/77419/escalate') {
         assert.equal(req.method(), 'POST');
@@ -137,6 +138,7 @@ test('lead insights open the exact linked ticket in the mocked live HTTP contrac
         assert.equal(offset, '1');
         return route.fulfill({ json: { items: [ticket], total: 2, nextOffset: null } });
       }
+      if (path === '/api/events' || path === '/api/org/config') return route.fulfill({ status: 404, body: '' });
       if (path === '/api/agents') return route.fulfill({ json:{ items:[] } });
       if (path === '/api/tickets/90213') return route.fulfill({ json:ticket });
       throw new Error('Unexpected route: '+path);
