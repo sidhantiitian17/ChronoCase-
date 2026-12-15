@@ -43,17 +43,28 @@ stays untouched on `main` as the runnable fallback while this build lands in tes
 
 ## Running the API
 
+Nothing secret is committed. Each machine keeps its own values in gitignored `.env` files.
+
 ```bash
+cp .env.example .env                 # set POSTGRES_USER / POSTGRES_PASSWORD for the local container
 docker compose up -d db
 cd apps/api
-cp .env.example .env
+cp .env.example .env                 # DATABASE_URL with the same user/password; JWT_SECRET=$(openssl rand -hex 32)
 npm install
 npx prisma db push
 npm run seed
-npm start            # http://localhost:4000
+npm start                            # http://localhost:4000 (refuses to start without JWT_SECRET)
 ```
 
-Tests use a disposable database: `DATABASE_URL=postgresql://postgres:postgres@localhost:5432/chronocase_test npm test`.
+Tests wipe their database, so point them at one whose name contains `test`:
+`DATABASE_URL=postgresql://<user>:<password>@localhost:5432/chronocase_test npm test`.
+The tests generate their own random signing key on every run.
+
+## Secret scanning
+
+`scripts/secret-scan.sh` checks staged changes (or a commit range) for passwords, keys, tokens and
+credential-bearing URLs. It runs as the local pre-commit hook (`scripts/install-hooks.sh`) and in CI on
+every push. Placeholders such as `<set-locally>` are allowed; real values never are.
 
 ## Still to land (by milestone)
 

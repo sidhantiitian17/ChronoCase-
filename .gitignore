@@ -10,3 +10,8 @@ coverage/
 .playwright-mcp/
 *.pem
 *.key
+
+# Local agent and CLI state: never commit sign-in files
+.agy/
+.antigravity/
+.gemini/

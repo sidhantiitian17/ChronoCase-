@@ -1,5 +1,6 @@
 // Test harness: a seeded disposable database and an in-process app with the fixture clock.
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { FIXTURE, ErrorBody } from '@chronocase/shared';
 import { buildApp } from '../src/app.mjs';
@@ -13,7 +14,7 @@ if (!/test/i.test(process.env.DATABASE_URL ?? '')) {
 export async function setup() {
   const prisma = new PrismaClient();
   await seed(prisma);
-  const app = await buildApp({ prisma, clock: makeClock(FIXTURE.now), jwtSecret: 'test-secret' });
+  const app = await buildApp({ prisma, clock: makeClock(FIXTURE.now), jwtSecret: randomBytes(32).toString('hex') }); // fresh per run, never stored
   const tokens = {};
   async function login(who) {
     if (!tokens[who]) {

@@ -77,5 +77,9 @@ test('problem-statement seed: risk states, EM queue, three agencies', async () =
   assert.equal(new Set(all.body.items.map(t => t.agency.code)).size, 3);
   assert.equal(all.body.items[0].id, 90211, 'breached ticket sorts first by Q-score');
   const esc = await h.call('priya', 'GET', '/api/tickets?view=escalations', { status: 200, schema: TicketList });
-  assert.deepEqual(esc.body.items.map(t => t.id).sort(), [90214, 90215]);
+  assert.deepEqual(esc.body.items.map(t => t.id).sort(), [90211, 90214, 90215], 'the breached ticket was auto-escalated');
+  const breached = await h.call('priya', 'GET', '/api/tickets/90211', { status: 200, schema: TicketDetail });
+  assert.equal(breached.body.status, 'ESCALATED');
+  assert.equal(breached.body.assignee, null);
+  assert.match(breached.body.timeline.findLast(e => e.type === 'ESCALATED').message, /^Auto-escalated/);
 });

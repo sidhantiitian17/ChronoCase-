@@ -1,7 +1,11 @@
-// SLA for one ticket at a moment in time, using the shared deck formulas.
-import { slackMinutes, slaState, qscore } from '@chronocase/shared';
+// SLA for one ticket at a moment in time, using the shared deck formulas:
+// slack = (min(LCD, check-in) - now) - H_holiday (regional calendar + simulated desk outages) - H_dependency - H_priority.
+import { slackMinutes, slaState, qscore, holidayReserve, CALENDARS } from '@chronocase/shared';
+import { deskOutages } from './simulation.mjs';
 
-export function computeSla({ now, bookingCase, ticket, tier, repeatCount }) {
+export function computeSla({ now, bookingCase, ticket, tier, region, repeatCount }) {
+  const deadline = deadlineOf(bookingCase);
+  const holiday = holidayReserve({ now, deadline, calendar: CALENDARS[region], extraClosures: deskOutages(region) });
   const slack = slackMinutes({
     now,
     lcd: bookingCase.lcd,
@@ -9,10 +13,19 @@ export function computeSla({ now, bookingCase, ticket, tier, repeatCount }) {
     priority: ticket.priority,
     financePending: ticket.financePending,
     dmcPending: ticket.dmcPending,
-    holidayMinutes: 0,
+    holidayMinutes: holiday.minutes,
   });
-  return { slaState: slaState(slack, repeatCount), slackMinutes: slack, qscore: qscore({ slack, tier, repeatCount }) };
+  return {
+    slaState: slaState(slack, repeatCount),
+    slackMinutes: slack,
+    qscore: qscore({ slack, tier, repeatCount }),
+    holidayMinutes: holiday.minutes,
+    closures: holiday.closures,
+  };
 }
+
+/** Columns stored on Ticket (holiday details are recomputed on read). */
+export const storedSla = ({ slaState, slackMinutes, qscore }) => ({ slaState, slackMinutes, qscore });
 
 export function deadlineOf(bookingCase) {
   const times = [bookingCase.lcd, bookingCase.checkIn].filter(Boolean).map(d => new Date(d).getTime());

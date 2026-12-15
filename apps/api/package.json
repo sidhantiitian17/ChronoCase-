@@ -9,8 +9,8 @@
     "db:push": "prisma db push --skip-generate",
     "db:reset": "prisma db push --force-reset --skip-generate",
     "generate": "prisma generate",
-    "seed": "node src/seed.mjs",
-    "start": "node src/server.mjs",
+    "seed": "node --env-file-if-exists=.env src/seed.mjs",
+    "start": "node --env-file-if-exists=.env src/server.mjs",
     "test": "node --test --test-concurrency=1 test/*.test.mjs"
   },
   "dependencies": {

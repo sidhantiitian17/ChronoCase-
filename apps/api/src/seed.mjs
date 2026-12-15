@@ -4,13 +4,16 @@
 import { pathToFileURL } from 'node:url';
 import { PrismaClient } from '@prisma/client';
 import { FIXTURE } from '@chronocase/shared';
-import { computeSla } from './sla.mjs';
+import { computeSla, storedSla } from './sla.mjs';
 import { routingAddress } from './present.mjs';
+import { resetSimulation } from './simulation.mjs';
+import { sweepSla } from './sweep.mjs';
 
 const NOW = new Date(FIXTURE.now);
 const at = minutes => new Date(NOW.getTime() + minutes * 60_000);
 
 export async function seed(prisma) {
+  resetSimulation();
   await prisma.$transaction([
     prisma.caseEvent.deleteMany(), prisma.envelopeMessage.deleteMany(), prisma.envelopeParticipant.deleteMany(),
     prisma.envelopeChannel.deleteMany(), prisma.ticketComment.deleteMany(), prisma.ticket.deleteMany(),
@@ -19,9 +22,10 @@ export async function seed(prisma) {
 
   const agencies = {};
   for (const [code, a] of Object.entries(FIXTURE.agencies)) {
-    agencies[code] = await prisma.agency.create({ data: { code, name: a.name, region: a.region, tier: a.tier } });
+    // Stable ids so tokens and the web app survive a demo reset (POST /api/sim/reset).
+    agencies[code] = await prisma.agency.create({ data: { id: `agency_${code.toLowerCase()}`, code, name: a.name, region: a.region, tier: a.tier } });
   }
-  const user = data => prisma.user.create({ data: { skills: [], ...data } });
+  const user = data => prisma.user.create({ data: { id: `user_${data.email.split('@')[0].replace(/[^a-z0-9]+/gi, '_').toLowerCase()}`, skills: [], ...data } });
   const u = {
     dxb: await user({ email: FIXTURE.users.dxb, name: 'Al Riyadh desk', role: 'REQUESTER', agencyId: agencies.DXB.id }),
     lon: await user({ email: FIXTURE.users.lon, name: 'Britannia desk', role: 'REQUESTER', agencyId: agencies.LON.id }),
@@ -44,7 +48,7 @@ export async function seed(prisma) {
     requester, createdMinutes = -60, financePending = false, rule = null, events = [] }) {
     const bc = await bookingCase(agency, ref, dates);
     const repeatCount = (await prisma.ticket.count({ where: { bookingCaseId: bc.id } })) + 1;
-    const sla = computeSla({ now: NOW, bookingCase: bc, ticket: { priority, financePending, dmcPending: false }, tier: agencies[agency].tier, repeatCount });
+    const sla = storedSla(computeSla({ now: NOW, bookingCase: bc, ticket: { priority, financePending, dmcPending: false }, tier: agencies[agency].tier, region: agencies[agency].region, repeatCount }));
     const createdAt = at(createdMinutes);
     const row = await prisma.ticket.create({
       data: {
@@ -120,7 +124,9 @@ export async function seed(prisma) {
 
   // The next ticket created is #77419, the third contact in journey A.
   await prisma.$executeRawUnsafe(`SELECT setval(pg_get_serial_sequence('"Ticket"', 'id'), 77418)`);
-  return { agencies, users: u };
+  // Bring the seeded data in line with the SLA rules at the fixture time (breaches auto-escalate).
+  const sweep = await sweepSla({ prisma, now: NOW });
+  return { agencies, users: u, sweep };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {

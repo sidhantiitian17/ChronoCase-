@@ -17,6 +17,11 @@ export const API = Object.freeze({
   comment: { method: 'POST', path: '/api/tickets/:id/comments' }, // CommentInput -> TicketDetail
   openEnvelope: { method: 'POST', path: '/api/tickets/:id/envelopes' }, // OpenEnvelopeInput -> TicketDetail
   envelopeMessage: { method: 'POST', path: '/api/envelopes/:id/messages' }, // EnvelopeMessageInput -> TicketDetail
+  simState: { method: 'GET', path: '/api/sim' }, // -> SimState (staff)
+  simClock: { method: 'POST', path: '/api/sim/clock' }, // SimClockInput -> SimState (runs the SLA sweep)
+  simOutage: { method: 'POST', path: '/api/sim/outages' }, // SimOutageInput -> SimState (runs the SLA sweep)
+  simReset: { method: 'POST', path: '/api/sim/reset' }, // -> SimState (re-seeds the demo data, resets clock and outages)
+  slaSweep: { method: 'POST', path: '/api/ops/sla-sweep' }, // -> SweepResult (staff; the server also sweeps every minute)
   agents: { method: 'GET', path: '/api/agents' }, // -> AgentList (staff only)
   health: { method: 'GET', path: '/api/health' },
 });

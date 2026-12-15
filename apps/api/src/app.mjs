@@ -2,14 +2,17 @@
 import Fastify from 'fastify';
 import { randomBytes } from 'node:crypto';
 import {
-  LoginInput, CreateTicketInput, TicketQuery, AssignInput, StatusInput, EscalateInput, TransferInput, DependenciesInput, IntentInput,
+  LoginInput, CreateTicketInput, TicketQuery, AssignInput, StatusInput, EscalateInput, TransferInput, DependenciesInput, SimClockInput, SimOutageInput, CALENDARS, IntentInput,
   CommentInput, OpenEnvelopeInput, EnvelopeMessageInput, can, canTransition, GENERIC_TARGETS, normalizeBookingRef,
 } from '@chronocase/shared';
 import { HttpError, badRequest, unauthorized, forbidden, notFound, conflict } from './errors.mjs';
 import { signToken, verifyToken } from './auth.mjs';
 import { routeTicket, listAgents } from './routing.mjs';
 import { suggestIntent } from './intent.mjs';
-import { computeSla } from './sla.mjs';
+import { computeSla, storedSla } from './sla.mjs';
+import { sweepSla } from './sweep.mjs';
+import { listOutages, addOutage } from './simulation.mjs';
+import { seed } from './seed.mjs';
 import { TICKET_INCLUDE, DETAIL_INCLUDE, summary, detail, userPublic, routingAddress } from './present.mjs';
 
 const STAFF_ROLES = ['AGENT', 'ESCALATION_MANAGER'];
@@ -32,7 +35,8 @@ const ticketId = raw => {
   return Number(raw);
 };
 
-export async function buildApp({ prisma, clock, jwtSecret = 'dev-only-secret', webOrigin = 'http://localhost:3000' }) {
+export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://localhost:3000' }) {
+  if (!jwtSecret || jwtSecret.length < 32) throw new Error('JWT_SECRET is required (at least 32 characters; try: openssl rand -hex 32)');
   const app = Fastify({ logger: false });
 
   app.addHook('onRequest', async (req, reply) => {
@@ -79,6 +83,36 @@ export async function buildApp({ prisma, clock, jwtSecret = 'dev-only-secret', w
   const respond = async (db, user, id) => detail(await visibleTicket(db, user, id), user, clock());
 
   app.get('/api/health', async () => ({ ok: true }));
+
+  // ---- SLA sweep and demo Simulation drawer -------------------------------------------------
+  const sweep = () => sweepSla({ prisma, now: clock() });
+  app.decorate('sweep', sweep);
+  const requireStaff = user => { if (user.role === 'REQUESTER') throw forbidden(); };
+  const requireFrozen = () => { if (!clock.frozen) throw conflict('Simulation needs a frozen clock (set CLOCK_NOW)'); };
+  const simState = extra => ({ now: clock().toISOString(), frozen: Boolean(clock.frozen), outages: listOutages(), calendars: CALENDARS, ...extra });
+
+  app.post('/api/ops/sla-sweep', async req => { requireStaff(await currentUser(req)); return sweep(); });
+  app.get('/api/sim', async req => { requireStaff(await currentUser(req)); return simState(); });
+  app.post('/api/sim/clock', async req => {
+    requireStaff(await currentUser(req));
+    requireFrozen();
+    const { now, advanceMinutes } = parse(SimClockInput, req.body);
+    clock.set(now ?? new Date(clock().getTime() + advanceMinutes * 60_000).toISOString());
+    return simState({ sweep: await sweep() });
+  });
+  app.post('/api/sim/outages', async req => {
+    requireStaff(await currentUser(req));
+    requireFrozen();
+    addOutage(parse(SimOutageInput, req.body));
+    return simState({ sweep: await sweep() });
+  });
+  app.post('/api/sim/reset', async req => {
+    requireStaff(await currentUser(req));
+    requireFrozen();
+    clock.reset();
+    await seed(prisma); // also clears outages and runs the first sweep
+    return simState();
+  });
 
   app.post('/api/auth/login', async req => {
     const { email } = parse(LoginInput, req.body);
@@ -152,7 +186,7 @@ export async function buildApp({ prisma, clock, jwtSecret = 'dev-only-secret', w
       const priors = bookingCase.tickets.map(t => t.id);
       const repeatCount = priors.length + 1;
       const draft = { priority: body.priority, financePending, dmcPending };
-      const sla = computeSla({ now, bookingCase, ticket: draft, tier: agency.tier, repeatCount });
+      const sla = storedSla(computeSla({ now, bookingCase, ticket: draft, tier: agency.tier, region: agency.region, repeatCount }));
       const ticket = await tx.ticket.create({
         data: {
           bookingCaseId: bookingCase.id, agencyId: agency.id, requesterId: user.role === 'REQUESTER' ? user.id : null,
@@ -271,8 +305,8 @@ export async function buildApp({ prisma, clock, jwtSecret = 'dev-only-secret', w
     const financePending = input.financePending ?? ticket.financePending;
     const dmcPending = input.dmcPending ?? ticket.dmcPending;
     if (financePending === ticket.financePending && dmcPending === ticket.dmcPending) return respond(prisma, user, id);
-    const sla = computeSla({ now: clock(), bookingCase: ticket.bookingCase, ticket: { priority: ticket.priority, financePending, dmcPending },
-      tier: ticket.agency.tier, repeatCount: ticket.bookingCase.repeatCount });
+    const sla = storedSla(computeSla({ now: clock(), bookingCase: ticket.bookingCase, ticket: { priority: ticket.priority, financePending, dmcPending },
+      tier: ticket.agency.tier, region: ticket.agency.region, repeatCount: ticket.bookingCase.repeatCount }));
     await prisma.$transaction(async tx => {
       await bump(tx, ticket, { financePending, dmcPending, ...sla });
       const flag = (name, v) => `${name} ${v ? 'pending' : 'cleared'}`;

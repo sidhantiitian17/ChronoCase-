@@ -22,7 +22,7 @@ const person = u => (u ? { id: u.id, name: u.name } : null);
 
 export function summary(ticket, now) {
   const repeatCount = ticket.bookingCase.tickets.length;
-  const sla = computeSla({ now, bookingCase: ticket.bookingCase, ticket, tier: ticket.agency.tier, repeatCount });
+  const sla = computeSla({ now, bookingCase: ticket.bookingCase, ticket, tier: ticket.agency.tier, region: ticket.agency.region, repeatCount });
   return {
     id: ticket.id,
     bookingRef: ticket.bookingCase.bookingRef,
@@ -34,7 +34,10 @@ export function summary(ticket, now) {
     priority: ticket.priority,
     assignee: person(ticket.assignee),
     intent: { code: ticket.intent, source: ticket.intentSource, confidence: ticket.intentConfidence },
-    sla: { state: sla.slaState, slackMinutes: sla.slackMinutes, qscore: sla.qscore, deadline: iso(deadlineOf(ticket.bookingCase)) },
+    sla: {
+      state: sla.slaState, slackMinutes: sla.slackMinutes, qscore: sla.qscore, deadline: iso(deadlineOf(ticket.bookingCase)),
+      holidayMinutes: sla.holidayMinutes, closures: sla.closures.map(c => ({ name: c.name, start: c.start, end: c.end, minutes: c.minutes })),
+    },
     repeatCount,
     version: ticket.version,
     createdAt: iso(ticket.createdAt),
