@@ -1,7 +1,9 @@
 'use client';
 import { useEffect, useState, useRef } from 'react';
 import { FIXTURE, INTENTS, PRIORITIES, QUEUES, GENERIC_TARGETS, can, canTransition } from '@chronocase/shared';
-import { apiClient } from '../api-client.mjs';
+import { apiClient, describeApiError } from '../api-client.mjs';
+import * as Shared from '@chronocase/shared';
+import { readQueueStream } from '../live-events.mjs';
 import Insights from './insights.jsx';
 import Brand from './brand.jsx';
 import CalendarDrawer from './calendar-drawer.jsx';
@@ -42,6 +44,8 @@ export default function LiveWorkbench({ onFixture }) {
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [updatesPaused, setUpdatesPaused] = useState(false);
   const [syncFailed, setSyncFailed] = useState(false);
+  const [streamOnline, setStreamOnline] = useState(false);
+  const [changedTicketId, setChangedTicketId] = useState(null);
   const [queueFilters, setQueueFilters] = useState(EMPTY_FILTERS);
   const applied = useRef({});
   const [page, setPage] = useState(0);
@@ -61,7 +65,7 @@ export default function LiveWorkbench({ onFixture }) {
     try { await work(); }
     catch (e) {
       if (e.status === 401) { setSession(null); setTickets([]); setDetail(null); setShowInsights(false); selected.current = null; activeListQuery.current = null; setNextOffset(null); }
-      setError(e.message || 'The live request failed.');
+      setError(describeApiError(e, 'The live request failed.'));
     } finally { running.current = false; setBusy(false); }
   }
 
@@ -100,34 +104,88 @@ export default function LiveWorkbench({ onFixture }) {
   }
 
   useEffect(() => {
+    setStreamOnline(false);
     if (!session || showInsights || calendarOpen || updatesPaused) return;
-    let active = true, fetching = false;
-    const interval = window.setInterval(async () => {
+    let active = true, fetching = false, connected = false, dirty = false;
+    let queuedRefresh, reconnect, retryDelay = 5_000;
+    const abort = new AbortController();
+
+    async function syncQueue() {
       const request = activeListQuery.current;
       if (!request || running.current || fetching || document.visibilityState !== 'visible') return;
       fetching = true;
+      dirty = false;
       try {
         const list = await apiClient(session).list(request.view, request.query);
-        if (!active || running.current || request !== activeListQuery.current) return;
+        if (!active || request !== activeListQuery.current) return;
+        if (running.current) { dirty = true; return; }
         setTickets(list.items);
         setTotal(list.total);
         setNextOffset(list.nextOffset ?? null);
         setPage(previous => Math.min(previous, Math.max(0, Math.ceil(list.items.length / PAGE_SIZE) - 1)));
         setSyncFailed(false);
       } catch {
-        if (active && request === activeListQuery.current) setSyncFailed(true);
+        if (active && request === activeListQuery.current) { dirty = true; setSyncFailed(true); }
       } finally { fetching = false; }
-    }, 12_000);
-    return () => { active = false; window.clearInterval(interval); };
-  }, [session, showInsights, calendarOpen, updatesPaused]);
-
-  const displayedId = detail?.id;
-  useEffect(() => {
-    if (displayedId != null && window.matchMedia('(max-width: 820px)').matches) {
-      detailPanel.current?.scrollIntoView({ block:'start' });
-      detailPanel.current?.focus({ preventScroll:true });
     }
-  }, [displayedId]);
+    function invalidate() {
+      dirty = true;
+      if (queuedRefresh) return;
+      queuedRefresh = setTimeout(() => { queuedRefresh = undefined; void syncQueue(); }, 300);
+    }
+    async function connect() {
+      if (!Shared.API.events || !Shared.LiveEvent || !active) return;
+      let retry = true;
+      const startedAt = Date.now();
+      try {
+        const result = await readQueueStream({
+          path: Shared.API.events.path, token: session.token, signal: abort.signal,
+          onOpen() {
+            if (!active) return;
+            connected = true;
+            setStreamOnline(true);
+            // Events are not replayed after a disconnect; reconcile once whenever a stream opens.
+            invalidate();
+          },
+          onEvent(raw) {
+            if (!active) return;
+            const parsed = Shared.LiveEvent.safeParse(raw);
+            if (!parsed.success) return;
+            const event = parsed.data;
+            if (!running.current && selected.current != null
+                && (event.type === 'refresh' || event.ticketId === selected.current)) {
+              // Keep in-progress inputs and optimistic version checks intact.
+              setChangedTicketId(selected.current);
+            }
+            invalidate();
+          },
+        });
+        retry = result.retry;
+      } catch {
+        // Polling remains available during proxy or connection failures.
+      } finally {
+        connected = false;
+        if (active) setStreamOnline(false);
+      }
+      if (active && retry) {
+        if (Date.now() - startedAt > 15_000) retryDelay = 5_000;
+        reconnect = setTimeout(() => void connect(), retryDelay);
+        retryDelay = Math.min(30_000, retryDelay * 2);
+      }
+    }
+    const interval = setInterval(() => { if (!connected || dirty) void syncQueue(); }, 12_000);
+    function onVisibility() { if (document.visibilityState === 'visible' && dirty) void syncQueue(); }
+    document.addEventListener('visibilitychange', onVisibility);
+    void connect();
+    return () => {
+      active = false;
+      abort.abort();
+      clearInterval(interval);
+      clearTimeout(queuedRefresh);
+      clearTimeout(reconnect);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [session, showInsights, calendarOpen, updatesPaused]);
 
   const appearance = brandingFor(session?.user.organization);
   useEffect(() => {
@@ -161,6 +219,7 @@ export default function LiveWorkbench({ onFixture }) {
       setDigest(null);
       selected.current = null;
       const found = await apiClient(session).detail(id);
+      setChangedTicketId(null);
       selected.current = found.id;
       setDetail(found);
       setTargetQueue(found.queue);
@@ -326,7 +385,7 @@ export default function LiveWorkbench({ onFixture }) {
       <div className="split">
         <section className="queue" aria-label="Live queue">
           <div className="section-title"><h2>Tickets</h2><div className="controls"><span className="sync-label">
-            {updatesPaused ? 'Auto-refresh paused on loaded pages' : syncFailed ? 'Sync delayed' : 'Refreshes every 12s when visible'}
+            {updatesPaused ? 'Auto-refresh paused on loaded pages' : syncFailed ? 'Sync delayed' : streamOnline ? 'Live updates connected' : 'Refreshes every 12s when visible'}
           </span><button disabled={busy} onClick={() => run(async () => {
             const api = await refresh(session);
             if (selected.current != null) setDetail(await api.detail(selected.current));
@@ -373,6 +432,10 @@ export default function LiveWorkbench({ onFixture }) {
             </tr>)}</tbody></table>}
         </section>
         <aside ref={detailPanel} tabIndex={-1} className="desk-detail" aria-label="Live ticket detail">{detail ? <>
+          {changedTicketId === detail.id && <div className="calendar-result">
+            <span>Ticket changed. Reload details to see the latest version.</span>{' '}
+            <button type="button" disabled={busy} onClick={() => openDetail(detail.id)}>Reload details</button>
+          </div>}
           <div className="case-heading">
             <p className="mono detail-booking">{detail.bookingRef} · #{detail.id}</p><h2>{detail.title}</h2>
             <p>{detail.assignee?.name ?? 'Unassigned'} · {display(detail.queue)}</p>

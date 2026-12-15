@@ -28,3 +28,5 @@ For Journey E, sign in as the Lead demo account, open **Insights**, and use an e
 - **Accessibility:** visible keyboard focus, textual SLA labels alongside colors, semantic queue table headers, and a native modal dialog for regional settings.
 - **Keyboard entry:** Tab from page load to “Skip to content.” Queue tables have announced captions and SLA states are labeled in text. Up and Down move focus between ticket rows; Enter opens the focused ticket. Use Escape to close the calendar when it isn't applying a simulation change.
 - **Response headers:** production denies framing, disables sniffing, and uses a same-origin content policy. The static Next.js build currently permits its inline hydration scripts and styles; production does not enable eval. This is not an authentication or deployment guarantee.
+
+- **Support:** quote a Request ID shown on API errors when reporting a problem.

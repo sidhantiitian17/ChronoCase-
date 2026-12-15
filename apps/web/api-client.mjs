@@ -5,12 +5,26 @@ import { API, ErrorBody, LoginInput, LoginOutput, CreateTicketInput, TicketList,
 const TicketPage = TicketList.extend({ nextOffset: TicketList.shape.total.nonnegative().nullable().optional() });
 
 export class ApiError extends Error {
-  constructor(message, status, code) {
+  constructor(message, status, code, requestId = null) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.requestId = requestId;
   }
+}
+
+const cleanRequestId = value => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,96}$/.test(value) ? value : null;
+const apiResponseError = (response, data, fallback) => {
+  const parsed = ErrorBody.safeParse(data);
+  const error = parsed.success ? parsed.data.error : null;
+  const requestId = cleanRequestId(error?.requestId) ?? cleanRequestId(response.headers.get('x-request-id'));
+  return new ApiError(error?.message || (response.status === 429 ? 'Too many requests. Try again shortly.' : fallback),
+    response.status, error?.code ?? 'INVALID_RESPONSE', requestId);
+};
+export function describeApiError(error, fallback) {
+  const message = error?.message || fallback;
+  return error?.requestId ? message + ' (Request ID: ' + error.requestId + ')' : message;
 }
 
 export function apiClient({ token, transport = fetch } = {}) {
@@ -37,12 +51,10 @@ export function apiClient({ token, transport = fetch } = {}) {
     });
     const data = await response.json().catch(() => null);
     if (!response.ok) {
-      const parsed = ErrorBody.safeParse(data);
-      throw new ApiError(parsed.success ? parsed.data.error.message : 'The live API is unavailable.', response.status,
-        parsed.success ? parsed.data.error.code : 'INVALID_RESPONSE');
+      throw apiResponseError(response, data, 'The live API is unavailable.');
     }
     const parsed = output.safeParse(data);
-    if (!parsed.success) throw new ApiError('The server response does not match the shared API contract.', response.status, 'INVALID_RESPONSE');
+    if (!parsed.success) throw new ApiError('The server response does not match the shared API contract.', response.status, 'INVALID_RESPONSE', cleanRequestId(response.headers.get('x-request-id')));
     return parsed.data;
   }
 
@@ -55,9 +67,7 @@ export function apiClient({ token, transport = fetch } = {}) {
       },
     });
     if (!response.ok) {
-      const error = ErrorBody.safeParse(await response.json().catch(() => null));
-      throw new ApiError(error.success ? error.data.error.message : 'CSV export is unavailable.', response.status,
-        error.success ? error.data.error.code : 'INVALID_RESPONSE');
+      throw apiResponseError(response, await response.json().catch(() => null), 'CSV export is unavailable.');
     }
     if (!/^text\/csv(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) {
       throw new ApiError('The server did not return a CSV export.', response.status, 'INVALID_RESPONSE');

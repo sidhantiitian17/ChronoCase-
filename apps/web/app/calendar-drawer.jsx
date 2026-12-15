@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { apiClient } from '../api-client.mjs';
+import { apiClient, describeApiError } from '../api-client.mjs';
 
 const weekday = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const utc = value => value ? new Date(value + 'Z').toISOString() : '';
@@ -27,7 +27,7 @@ export default function CalendarDrawer({ session, onClose, onChange }) {
       if (!active) return;
       setSnapshot(result);
       setRegion(Object.keys(result.calendars)[0] ?? '');
-    }, failure => { if (active) setError(failure.message || 'Calendar is unavailable.'); })
+    }, failure => { if (active) setError(describeApiError(failure, 'Calendar is unavailable.')); })
       .finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
   }, [session]);
@@ -40,7 +40,7 @@ export default function CalendarDrawer({ session, onClose, onChange }) {
       form?.reset();
       onChange();
     } catch (failure) {
-      setError(failure.message || 'Could not update the simulation.');
+      setError(describeApiError(failure, 'Could not update the simulation.'));
     } finally { setBusy(false); }
   }
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { FIXTURE } from '@chronocase/shared';
+import { API, FIXTURE } from '@chronocase/shared';
 
 const enabled = process.env.CHRONOCASE_DISPOSABLE_DB === '1';
 function start() {
@@ -187,5 +187,41 @@ test('live branding uses the signed-in organization and restores the sign-in ide
     await page.waitForFunction(name=>document.title.startsWith(name), branding.name);
     assert.equal(await page.locator('main.workspace-main').evaluate(node=>
       getComputedStyle(node).getPropertyValue('--brand-accent').trim()), branding.accent);
+  } finally { await browser.close(); }
+});
+
+test('live stream updates a second signed-in queue without waiting for polling', {
+  skip: !enabled || !API.events,
+  timeout: 50_000,
+}, async () => {
+  const { page: viewer, browser } = await start();
+  try {
+    const streamResponse = viewer.waitForResponse(response => new URL(response.url()).pathname === '/api/events');
+    await login(viewer, 'elena');
+    const stream = await streamResponse;
+    await viewer.getByText('Live updates connected', { exact: true }).waitFor();
+    const bookingRef = 'TBOH-90213';
+    await filterBooking(viewer, bookingRef);
+    const row = viewer.getByRole('row').filter({ hasText: '#90213' });
+    await row.getByText('PENDING', { exact: true }).waitFor();
+
+    const actor = await browser.newPage({ timezoneId:'UTC' });
+    await actor.goto(viewer.url());
+    await actor.getByRole('button', { name: 'Live API' }).click();
+    await login(actor, 'tariq');
+    await filterBooking(actor, bookingRef);
+    await actor.getByRole('button', { name: /#90213/ }).click();
+    const detail = actor.getByRole('complementary', { name: 'Live ticket detail' });
+    await detail.getByLabel('Change status').selectOption('OPEN');
+    await detail.getByRole('button', { name: 'Save status' }).click();
+    await detail.getByText('OPEN', { exact: true }).waitFor();
+
+    await viewer.bringToFront();
+    try { await row.getByText('OPEN', { exact: true }).waitFor({ timeout: 8_000 }); }
+    catch (failure) {
+      const enc = (await stream.allHeaders())['content-encoding'] ?? 'identity';
+      console.log('Stream response encoding:', enc, '; viewer visibility:', await viewer.evaluate(()=>document.visibilityState));
+      throw failure;
+    }
   } finally { await browser.close(); }
 });

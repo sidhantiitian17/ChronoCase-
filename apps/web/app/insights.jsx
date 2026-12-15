@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { can } from '@chronocase/shared';
-import { apiClient } from '../api-client.mjs';
+import { apiClient, describeApiError } from '../api-client.mjs';
 import Brand from './brand.jsx';
 import { copy } from './branding.mjs';
 
@@ -19,7 +19,7 @@ export default function Insights({ session, onBack, onTicket, embedded = false }
       if (!active) return;
       setState({
         loading: false,
-        ...(themes.status === 'fulfilled' ? { data: themes.value } : { error: themes.reason?.message ?? 'Insights unavailable.' }),
+        ...(themes.status === 'fulfilled' ? { data: themes.value } : { error: describeApiError(themes.reason, 'Insights unavailable.') }),
         ...(health.status === 'fulfilled' && { engine: health.value.embedder }),
       });
     }
@@ -42,7 +42,7 @@ export default function Insights({ session, onBack, onTicket, embedded = false }
       window.setTimeout(() => URL.revokeObjectURL(href), 1000);
       setDownload('CSV ready: ' + new Intl.NumberFormat('en', { notation: 'compact' }).format(blob.size) + ' bytes.');
     } catch (error) {
-      setDownload(error.message || 'Export failed.');
+      setDownload(describeApiError(error, 'Export failed.'));
     } finally { setDownloading(false); }
   }
 
