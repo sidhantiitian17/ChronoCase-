@@ -158,8 +158,14 @@ test('live calendar: staff can inspect regional closures and advance the frozen 
     await dialog.getByText('Frozen demo clock', { exact: true }).waitFor();
     await dialog.getByRole('region', { name: 'Regional closures' }).waitFor();
     const before = await dialog.getByRole('region', { name: 'Simulation clock' }).innerText();
-    await dialog.getByRole('button', { name: '+30 min', exact: true }).click();
-    await dialog.getByText(/SLA changes, .* escalations/).waitFor({ timeout: 60_000 });
+    const advance = dialog.getByRole('button', { name: '+30 min', exact: true });
+    assert.equal(await advance.count(), 1, 'Set CHRONOCASE_SIM=1 on the disposable demo API for the clock test');
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/sim/clock', { timeout: 60_000 }),
+      advance.click(),
+    ]);
+    assert.equal(response.status(), 200, 'The disposable demo API must accept the clock change');
+    await dialog.getByText(/SLA changes, .* escalations/).waitFor();
     assert.notEqual(await dialog.getByRole('region', { name: 'Simulation clock' }).innerText(), before);
     await dialog.getByRole('button', { name: 'Close calendar' }).click();
     await dialog.waitFor({ state: 'hidden' });

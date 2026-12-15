@@ -30,3 +30,5 @@ For Journey E, sign in as the Lead demo account, open **Insights**, and use an e
 - **Response headers:** production denies framing, disables sniffing, and uses a same-origin content policy. The static Next.js build currently permits its inline hydration scripts and styles; production does not enable eval. This is not an authentication or deployment guarantee.
 
 - **Support:** quote a Request ID shown on API errors when reporting a problem.
+
+To rehearse a clock change in the calendar drawer, start the disposable demo API with both `CHRONOCASE_SIM=1` and a frozen `CLOCK_NOW`. Without this opt-in, the live calendar is read-only.

@@ -58,6 +58,7 @@ jobs:
     env:
       DATABASE_URL: postgresql://postgres@127.0.0.1:5432/chronocase_browser_test
       CLOCK_NOW: '2026-12-17T08:00:00Z'
+      CHRONOCASE_SIM: '1' # enable clock writes only in this disposable demo job
       CHRONOCASE_EMBEDDER: hash
       CHRONOCASE_API_ORIGIN: http://127.0.0.1:4000
       CHRONOCASE_DISPOSABLE_DB: '1'
