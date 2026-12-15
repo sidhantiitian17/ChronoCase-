@@ -63,7 +63,7 @@ Finance is a workflow step (the FINANCE queue and the Finance reserve on the SLA
 | 3 Side conversations | supplier and agency envelopes with explicit pinned recipients and a routing address; recipients never change on transfer or reassignment; internal notes vs public replies | envelopes, comments |
 | 4 Travel-aware SLA and escalation | slack = time to LCD or check-in minus regional closed days, desk outages, Finance/DMC reserve and priority reserve; HEALTHY, AT_RISK, BREACHED; Q-score ordering; auto-escalation at 30 min slack or less; manual escalate and claim | `packages/shared` calendars, `apps/api/src/sla.mjs`, `sweep.mjs` |
 | 5 Insight loop | c-TF-IDF themes per intent, week over week, sample tickets, suggested bug link, case digest | `packages/engines` insights |
-| 6 Data access | PostgreSQL persistence; streamed COPY export with no row cap (55,010 rows in about half a second on the demo seed); closed tickets older than 90 days archive to ZSTD Parquet with DuckDB | `packages/engines` export and `scripts/archive_parquet.py` |
+| 6 Data access | PostgreSQL persistence; streamed COPY export with no row cap (55,010 rows in about half a second on the demo seed); closed tickets older than 90 days are copied to ZSTD Parquet with DuckDB (source rows kept) | `packages/engines` export and `scripts/archive_parquet.py` |
 | 7 Roles | requester, agent, Escalation Manager, Lead; agency scope enforced in the API, not in the UI | `packages/shared` transitions and permissions |
 
 ## Scaling notes
@@ -75,4 +75,4 @@ Finance is a workflow step (the FINANCE queue and the Finance reserve on the SLA
   step after that is server-sent events fed by Postgres `LISTEN/NOTIFY` on the case-event table, which every
   state change already writes in the same transaction.
 - **Retention for the demo:** open and recent tickets stay in Postgres; closed tickets older than 90 days
-  move to Parquet (`npm run archive` in `packages/engines`).
+  are copied to Parquet (`npm run archive` in `packages/engines`); source rows are kept.
