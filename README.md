@@ -1,102 +1,144 @@
-# ChronoCase — Synthetic Travel Operations Workbench
+# ChronoCase
+
+A booking-aware support desk for TBO's operations team, built for the VoyageHack OpsDesk problem.
+Every contact about a hotel booking lands on one booking case, so an agent sees the earlier contacts,
+the travel deadline and the time left before it matters. Tickets are routed by rule, side
+conversations with suppliers keep their recipients through transfers, and urgent cases escalate
+before the cancellation deadline passes.
 
 > [!WARNING]
-> **SYNTHETIC LOOPBACK DEMO ONLY — NO PRODUCTION SSO — NOT FOR PRODUCTION USE.**
-> ChronoCase uses passwordless demo login (`POST /api/login` accepts a username with no password, MFA, or production SSO), binds strictly to loopback addresses (`127.0.0.1`, `::1`, or `localhost`), and operates solely on synthetic tickets, bookings, `@*.example` threads, and simulated refunds.
+> Synthetic demo only. Sign-in is passwordless and meant for loopback use. All agencies, bookings,
+> tickets and email addresses are made up, and the app never sends real email.
 
-> [!NOTE]
-> **Provenance & Disclosure:** Application and test code was generated with **Google Antigravity**, with **Codex** used for orchestration, integration and testing. Rules and classification use **handwritten JS rules** (`domain.mjs`, `policy.mjs`) — **not** GoRules ZEN, **not** FastEmbed, and **not** production-grade authentication or infrastructure.
+Order of authority for every decision: the TBO OpsDesk problem statement first, then our selected
+G14 deck, then the reference design PDF only where the deck is silent.
 
-ChronoCase is a local-first travel operations workbench built on **Node.js `>=24.0.0`** (`node:http` and built-in `node:sqlite`), with zero runtime npm dependencies, `playwright` (`1.56.1`) in `devDependencies` for browser regression tests, and an included Python offline archival CLI (`archive.py`, `test_archive.py`) verified with **DuckDB `2.0.1`**.
+## What's in the repo
 
----
+| Path | What it is |
+|---|---|
+| `packages/shared` | The contract both sides use: zod schemas, route table, status flow, role permissions, slack/SLA/Q-score rules, regional calendars, demo fixtures |
+| `apps/api` | Fastify 5 + Prisma 6 + PostgreSQL 16 API |
+| `rules/routing_jdm.json` | GoRules ZEN decision table for routing (rules R-100 and up) |
+| `packages/engines` | Booking resolver and similarity linking, two-level intent suggestion, c-TF-IDF themes and digest, streamed CSV export, DuckDB Parquet archive, 55K-ticket seed. Mounted into the API |
+| `apps/web` | Next.js workbench: live API mode and an offline fixture mode |
+| `docs/` | [Architecture](docs/ARCHITECTURE.md), [API and demo accounts](docs/API.md), [demo runbook and recording script](docs/frontend-demo-runbook.md) |
+| repo root `*.mjs`, `public/` | The original Node + SQLite demo, kept as a fallback. See [docs/LEGACY-SQLITE.md](docs/LEGACY-SQLITE.md) |
 
-## 1. Setup & Run
+## Run it
 
-### Prerequisites
-- **Node.js `>=24.0.0`** (required for built-in `node:sqlite` `DatabaseSync`)
-- **npm** (`package-lock.json` is committed in the repository)
-- **Chromium** (only for `test:browser` / `test:all`, via `npx playwright install chromium` or `CHROME_PATH`)
-- **Python 3 + `duckdb==2.0.1`** (only for running `archive.py` / `test_archive.py`)
+You need Node.js 22 or newer (CI uses 24), Docker (or any PostgreSQL 16), and `openssl`.
+Python 3 with `duckdb` is only needed for the Parquet archive.
 
-### Install & Start
+Nothing secret is committed. Each machine keeps its own values in gitignored `.env` files.
+
 ```bash
-npm ci
-npm start
-# Runs: node server.mjs
+# 1. Database
+cp .env.example .env                  # set POSTGRES_PASSWORD (and POSTGRES_USER if you like)
+docker compose up -d db
+
+# 2. Dependencies
+(cd packages/shared && npm ci)
+(cd packages/engines && npm ci)
+(cd apps/api && npm ci)
+(cd apps/web && npm ci)
+
+# 3. API: schema, demo seed, optional 55K bulk seed, start
+cd apps/api
+cp .env.example .env                  # DATABASE_URL with the same user/password, JWT_SECRET=$(openssl rand -hex 32)
+npm run generate && npm run db:push
+npm run seed                          # curated demo data for journeys A to E
+node --env-file=.env ../../packages/engines/scripts/seed-55k.mjs   # optional: 55,000 more tickets
+npm start                             # http://127.0.0.1:4000, refuses to start without JWT_SECRET
+
+# 4. Web, in a second terminal
+cd apps/web
+export CHRONOCASE_API_ORIGIN=http://127.0.0.1:4000   # needed at build time and run time
+npm run build
+npm start -- --hostname 127.0.0.1 --port 3101       # open http://127.0.0.1:3101 and pick Live API
 ```
 
-Environment variables for `server.mjs`:
-- `HOST` — defaults to `127.0.0.1` (`assertLoopbackHost` in `http-utils.mjs` rejects any host other than `127.0.0.1`, `::1`, or `localhost`).
-- `PORT` — defaults to `3000`.
+`npm run seed` resets the demo data. Running it again before a recording gives a clean start.
 
-On first boot with an empty database, `server.mjs` initializes `./chronocase.sqlite` (SQLite WAL mode) and `seeder.mjs` seeds **55,000** synthetic tickets plus curated demo bookings (`TBOH-DXB-101`, `TBOH-DXB-102`, `TBOH-LON-201`, `TBOH-LON-202`, `TBOH-SIN-301`, `TBOH-RUH-401`) and cases (`77417`–`77419`, `88301`, `99104`, and `42` current-week vs `15` prior-week `Hotelbeds XML` / `PROD-BUG-409` cases).
+### Demo clock and simulation
 
-### Run Tests & Archive Commands
+`CLOCK_NOW=2026-12-17T08:00:00.000Z` in `apps/api/.env` freezes the API clock, so the SLA numbers in
+the journeys always come out the same (for example 180 minutes of slack on ticket 77419). While the
+clock is frozen, staff can move it and simulate desk outages with `/api/sim/clock`,
+`/api/sim/outages` and `/api/sim/reset`. Each change runs the SLA sweep, which also runs every minute.
+Leave `CLOCK_NOW` empty to run on real time.
+
+### Demo accounts
+
+Sign in with an email only. The accounts for requesters (agencies DXB, LON, RUH), agents, the
+Escalation Manager and the Lead are listed in [docs/API.md](docs/API.md#demo-accounts).
+
+## Tests
+
 ```bash
-# Node.js unit & integration suites (server.test.mjs imports backend-rules.test.mjs)
-npm test
-# Runs: node --test integration.test.mjs travel-rules.test.mjs domain.test.mjs server.test.mjs ui.test.mjs
-
-# Headless Chromium journeys (requires Playwright Chromium or CHROME_PATH)
-npm run test:browser
-# Runs: node --test journeys.mjs
-
-# All Node.js suites plus browser journeys
-npm run test:all
-# Runs: node --test integration.test.mjs travel-rules.test.mjs domain.test.mjs server.test.mjs ui.test.mjs journeys.mjs
-
-# Offline DuckDB 2.0.1 Parquet archive unit & CLI tests
-python3 -m unittest test_archive.py
-
-# Export minimized CLOSED/RESOLVED tickets (>90 days) to ZSTD Parquet (0o600) with optional aggregate counts
-python3 archive.py --db chronocase.sqlite --output archive.parquet --days 90 --aggregate --group-by agency,status
-
-# Query an existing Parquet archive using allowlisted columns
-python3 archive.py --query archive.parquet --group-by agency,status
+(cd packages/shared && npm test)
+# API tests wipe their database, so the name must contain "test"
+(cd apps/api && DATABASE_URL=postgresql://<user>:<password>@localhost:5432/chronocase_test npm test)
+(cd packages/engines && CHRONOCASE_EMBEDDER=hash node --test --test-concurrency=1 src/*.test.mjs test/*.test.mjs)
+(cd apps/web && npm test)
 ```
 
-CI configuration in [`.github/workflows/test.yml`](./.github/workflows/test.yml) runs `npm test` and `npm run test:browser` on push and pull requests.
+Live journeys against a running, freshly seeded API and web app (they create and change records, so
+use a disposable database):
 
-> [!NOTE]
-> **Local verification.** The integration run passed 103 Node checks including six Chromium journeys, three additional refund history tests (node --test history.test.mjs), and nine Python archive tests. This evidence covers synthetic workflows only. Independent production security review, live integrations, and performance targets remain outstanding.
+```bash
+cd apps/web
+CHRONOCASE_DISPOSABLE_DB=1 CHRONOCASE_TEST_ENGINES=1 npm run test:live:http   # A+D, B, C, E over HTTP through Next
+CHRONOCASE_DISPOSABLE_DB=1 CHRONOCASE_TEST_ENGINES=1 npm run test:live        # the same in Chromium
+```
 
----
+GitHub Actions runs the shared, API and engine suites on Postgres 16, a secret scan on every push, and
+the web build, browser checks and live Chromium journeys.
 
-## 2. Demo Accounts & Role Boundaries
+## How the problem statement is covered
 
-All seven accounts in `policy.mjs` (`USERS`), `public/app.js` (`DEMO_USERS`), `public/index.html`, `server.test.mjs`, `backend-rules.test.mjs`, `ui.test.mjs`, and `journeys.mjs` use these aligned roles:
+| Problem | What ChronoCase does |
+|---|---|
+| 1 · Ticket context | One BookingCase per agency and booking reference. A new contact links to earlier ones by reference (OCR slips like O→0 and I→1 fixed only in the number) or by same-agency similarity, and carries a repeat count. Two-level intent (for example `REFUND::STATUS`), marked selected, suggested or overridden. Full timeline. |
+| 2 · Routing and ownership | ZEN decision table on region, priority and agents on shift; the rule ID and a readable reason are stored and shown to staff. Assign, reassign, unassign and transfer. Views: triage, my queue, by region, by intent, linked case, escalations. |
+| 3 · Side conversations | Supplier and agency threads with explicit TO/CC and a routing address. Recipients never change on transfer or reassignment, and every message keeps the recipient list it went to. Internal notes stay staff-only. |
+| 4 · SLA and escalation | Slack = time to the earlier of the cancellation deadline and check-in, minus closed days on the regional calendar, desk outages, a Finance or DMC reserve and a priority reserve. HEALTHY, AT_RISK, BREACHED; queues ordered by Q-score; auto-escalation at 30 minutes or less; escalation is idempotent; the Escalation Manager claims. |
+| 5 · Insights | c-TF-IDF themes per intent with this week against last week and example tickets, plus a per-case digest. |
+| 6 · Data access | Everything persists in PostgreSQL. Lists are paged; the Lead's CSV export streams every row with no cap (55,010 rows in about half a second on the demo seed). |
+| MVP-7 · Roles | Requester, agent, Escalation Manager and Lead. Agency scope is enforced in the API: a requester asking for another agency's ticket gets 404, a forbidden action 403, a stale change 409. Finance is a workflow step and queue, not a login role. |
 
-| Username | Role | Agency / Region | Permissions & Verified Boundaries |
-| --- | --- | --- | --- |
-| `dxb` | `requester` | `DXB` / `UAE` | Agency-isolated state (`DXB` only), public comments only, verified booking create (`TBOH-DXB-101`, `TBOH-DXB-102`); requester `lcd`/`checkin` inputs are overridden by authoritative booking dates. Denied `GET /api/export` (`403`). |
-| `lon` | `requester` | `LON` / `UK` | Agency-isolated state (`LON` only); cannot view or act on `DXB` cases (`77419`, `88301`). Denied `GET /api/export` (`403`). |
-| `tariq` | `agent` | `null` / `UAE` | Triage, claim, assign, hold/return, pinned-CC supplier threads, transfer, escalate, refund initiation; With eligible coverage, UAE routing assigns `tariq` to queue `R104`. Denied `GET /api/export` (`403`). |
-| `elena` | `agent` | `null` / `EMEA` | Full agent workflow: claims, transfers, replying to supplier threads (preserving pinned `to`/`cc`), escalations, and refund initiation. Denied `GET /api/export` (`403`). |
-| `priya` | `em` | `null` / `APAC` | Escalation Manager: default target for `escalate` and `simulate` auto-escalation (`ESCALATIONS`), **only** role allowed to `claim` escalated tickets, SLA simulation (`hours`, `holiday`, `available`). Denied `GET /api/export` (`403`). |
-| `vikram` | `lead` | `null` / `APAC` | **Read-only** across all `/api/action` mutations (`403` on all 15 action types, `400` if targeted by `assign`/`transfer`); allowed to read `/api/state`, inspect Lead Insights, and **only** role allowed to export CSV (`GET /api/export`). |
-| `finance` | `finance` | `null` / `EMEA` | Dual-control refund `approve` and `execute` (`finance`-only); blocked from self-approving/self-executing own refund requests (`refund.by_user !== session.user`), bounded by `BOOKING_REFUND_CAP_CENTS` (`100000` cents per booking). Denied `GET /api/export` (`403`). |
+The click-by-click script for journeys A to E is in the
+[demo runbook](docs/frontend-demo-runbook.md).
 
-See [DEMO.md](./DEMO.md) for the 4-minute walkthrough using these accounts.
+## Scaling, sync and retention
 
----
+- **Scale.** Ticket lists are paged in SQL (`limit`, `offset`, `total`) and ordered by the stored
+  Q-score, which the SLA sweep keeps current. Bulk access goes through the streamed `COPY` export, so
+  memory stays flat whatever the row count.
+- **Near-realtime sync.** The plan in the deck is short-interval polling of the list endpoints. The step
+  after that is server-sent events fed by Postgres `LISTEN/NOTIFY` on the case-event table, which every
+  change already writes in the same transaction. Neither is in the web app yet.
+- **Retention.** PostgreSQL is the hot tier with full history. `npm run archive` in `packages/engines`
+  copies resolved and closed tickets older than 90 days to a ZSTD Parquet file with a manifest, using
+  DuckDB. Source rows are kept; the demo never purges.
 
-## 3. Architecture & Actual Boundaries
+## Assumptions
 
-- **Handwritten JS Rules (Not GoRules ZEN, Not FastEmbed):** SLA travel slack (`calculateTravelSlack`), SLA risk (`evaluateCaseRisk`), Q-score (`calculateQscore`), TBOH normalization (`normalizeTboh`), regional/overflow routing (`routeCase` + `routeNewCase`), RBAC (`authorizeAction`), and keyword intent classification (`classifyIntent` / `TAXONOMY_RULES`) in `domain.mjs` and `policy.mjs` are handwritten, deterministic JavaScript rules with zero LLM inference, zero GoRules ZEN, zero FastEmbed, and zero external API calls.
-- **Storage & Query Cap:** Built-in `node:sqlite` (`db.mjs`, `./chronocase.sqlite`, WAL mode, `BEGIN IMMEDIATE`) handles persistence. `getStateForUser` hydrates the top `60` active tickets (`LIMIT 60`) plus linked `CLOSED`/`RESOLVED` priors rather than paginating all 55,000+ rows in UI state.
-- **Lead-Only CSV Export (`GET /api/export`):** `server.mjs` enforces `ctx.session.role === ROLES.LEAD` (returning `403 { error: 'Only lead role may export CSV' }` for any non-lead user, verified by **six denial tests** in `server.test.mjs` covering `dxb`, `lon`, `tariq`, `elena`, `priya`, and `finance`, plus `401` when unauthenticated). `streamCsvExport` in `db.mjs` streams rows in 500-row batches with backpressure and `escapeCsvCell` formula-injection neutralization.
-- **Included Offline Archive (`archive.py` & `test_archive.py`, DuckDB `2.0.1`):** Opens SQLite read-only (`?mode=ro`, `PRAGMA query_only = ON`) in one snapshot transaction, exports minimized `CLOSED`/`RESOLVED` tickets (`updated_at < cutoff_ms`, default `>90` days; excludes `contacts_json`, `owner`, free-text fields, and `dependencies_json`) to ZSTD Parquet via an atomic `0o700` staging directory with row-count verification and `0o600` permissions, and supports allowlisted `--aggregate` / `--query` counts.
-- **Security Boundaries:**
-  - Plain HTTP on loopback (`http-utils.mjs`); session cookie `cc_sid` uses `HttpOnly; SameSite=Strict; Path=/; Max-Age=86400` without `Secure`. No production SSO.
-  - Session tokens are SHA-256 hashed in SQLite (`sessions`, 24h TTL, revoked on `POST /api/logout`), paired with `x-csrf-token`, `checkSameOrigin`, strict CSP (`script-src 'self'`), and a 64 KB JSON body cap (`readJsonBody`).
-  - No background purge/vacuum job deletes expired/revoked `sessions`, and `audit_log` lives in the same mutable local SQLite file.
+- **Sign-in:** passwordless demo login with a signed token, loopback only. No real identity provider.
+- **One organisation:** a single TBO organisation with isolated agencies, not multi-tenant SaaS.
+- **Simulated time and availability:** agent shifts, desk outages and the frozen clock are simulated.
+  Regional calendars cover Gulf Friday/Saturday weekends, UAE holidays and Eid (marked provisional, since
+  the dates follow moon sighting) and EU weekends and bank holidays.
+- **Intent:** weighted travel phrase rules first, then the nearest labelled example in embedding space.
+  The requester can pick an intent, and an agent can override it; the ticket records which one happened.
+- **Similarity:** FastEmbed (bge-small), auto-link at 0.82 and suggest at 0.65, same agency, last 14 days.
+  These thresholds are provisional until checked against labelled examples. Where the model can't be
+  downloaded, a hash n-gram embedder takes over and `/api/engines/health` says so.
+- **Finance:** a workflow step. Moving a ticket to the Finance queue holds it as PENDING and adds the
+  2-hour Finance reserve to its slack; moving it back clears both.
+- **No outbound email:** side-conversation messages are stored with their recipients; nothing is sent.
 
+## AI assistance
 
-## Coverage and travel deadlines
-
-Sign in as Priya and open EM Console. Save availability, capacity and UTC shift hours for Tariq or Elena. Start is inclusive and end is exclusive. Use 22–6 for overnight coverage. Each new booking contact goes to an eligible regional agent with the lowest utilization, or to unassigned triage. Existing assignments stay in place.
-
-The regional closure field sets one supplier blackout starting now. Leave it blank to retain the current window or enter 0 to clear it. This demo uses manual calendars. The separate SLA simulation is a point-in-time calculation. The live clock uses persisted booking deadlines and closures every 30 seconds while the server is running. A breach at intake or on a tick transfers ownership to Priya. Resolved and closed tickets stay closed.
-
-Booking touches count distinct tickets for the same agency and booking, including past tickets. Contacts count visible recipients separately. A third touch raises risk even when more than four usable hours remain. The default intent selection lets the server classify a new message. Users can override it.
+AI coding agents wrote most of this code from the four design documents. The contributors will list
+the tools and what each one did before submission.
