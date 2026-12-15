@@ -1,0 +1,16 @@
+{
+  "name": "@chronocase/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "ChronoCase API contract: runtime schemas, enums, transitions, domain rules and fixture IDs shared by apps/api and apps/web.",
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "scripts": {
+    "test": "node --test src/*.test.mjs"
+  },
+  "dependencies": {
+    "zod": "^3.25.0"
+  }
+}

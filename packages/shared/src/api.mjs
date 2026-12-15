@@ -1,0 +1,20 @@
+// HTTP routes. All bodies are JSON; all but login need "Authorization: Bearer <token>".
+// Errors: 400 bad body, 401 no/invalid token, 403 action not allowed for the role,
+// 404 not found or outside the caller's agency, 409 stale version or a transition the flow forbids.
+export const API = Object.freeze({
+  login: { method: 'POST', path: '/api/auth/login' }, // LoginInput -> LoginOutput
+  me: { method: 'GET', path: '/api/me' }, // -> UserPublic
+  listTickets: { method: 'GET', path: '/api/tickets' }, // TicketQuery -> TicketList
+  createTicket: { method: 'POST', path: '/api/tickets' }, // CreateTicketInput -> TicketDetail (201)
+  getTicket: { method: 'GET', path: '/api/tickets/:id' }, // -> TicketDetail
+  escalate: { method: 'POST', path: '/api/tickets/:id/escalate' }, // EscalateInput -> TicketDetail (idempotent)
+  claim: { method: 'POST', path: '/api/tickets/:id/claim' }, // -> TicketDetail (Escalation Manager)
+  assign: { method: 'POST', path: '/api/tickets/:id/assign' }, // AssignInput -> TicketDetail (null unassigns)
+  status: { method: 'POST', path: '/api/tickets/:id/status' }, // StatusInput -> TicketDetail
+  intent: { method: 'POST', path: '/api/tickets/:id/intent' }, // IntentInput -> TicketDetail (manual override)
+  comment: { method: 'POST', path: '/api/tickets/:id/comments' }, // CommentInput -> TicketDetail
+  openEnvelope: { method: 'POST', path: '/api/tickets/:id/envelopes' }, // OpenEnvelopeInput -> TicketDetail
+  envelopeMessage: { method: 'POST', path: '/api/envelopes/:id/messages' }, // EnvelopeMessageInput -> TicketDetail
+  agents: { method: 'GET', path: '/api/agents' }, // -> AgentList (staff only)
+  health: { method: 'GET', path: '/api/health' },
+});
