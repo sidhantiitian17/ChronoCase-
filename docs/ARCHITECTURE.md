@@ -11,7 +11,8 @@ stays untouched on `main` as the runnable fallback while this build lands in tes
 | `packages/shared` | Runtime API contract: zod schemas, route table, status flow, role permissions, slack/SLA/Q-score rules, fixture IDs | Claude |
 | `apps/api` | Fastify + Prisma + PostgreSQL 16 API | Claude (`claude/backend`) |
 | `rules/` | GoRules ZEN decision tables (JDM), starting with `routing_jdm.json` | Claude |
-| `apps/web` | Next.js screens and Playwright journeys | Dot (`dot/frontend`) |
+| `packages/engines` | Booking resolver and similarity linking, two-level intent suggestion, c-TF-IDF themes and digest, streamed CSV export, DuckDB Parquet archive, 55K seed. Mounted into `apps/api` | Claude (`claude/engines`, merged into `claude/backend`) |
+| `apps/web` | Next.js 16 screens, live HTTP journey tests and the demo runbook | Dot (`dot/frontend`) |
 | `docker-compose.yml` | PostgreSQL 16 for local runs | Claude |
 
 ## Core ideas
@@ -20,8 +21,10 @@ stays untouched on `main` as the runnable fallback while this build lands in tes
   booking becomes a ticket under it, so the third refund contact arrives linked to the first two and
   carries a repeat count. References never link across agencies, because the key includes the agency.
 - **Booking reference cleanup.** `TBOH-` followed by digits; OCR slips (O to 0, I or l to 1) are fixed
-  only in the numeric part. Similarity linking (FastEmbed, 0.82 auto and 0.65 suggest, same agency,
-  14 days) is the next milestone and its thresholds stay provisional until checked on labelled examples.
+  only in the numeric part. Similarity linking (FastEmbed bge-small, 0.82 auto and 0.65 suggest, same
+  agency, 14 days) joins a new contact to an existing case provisionally; the timeline records the link
+  type and score. Thresholds stay provisional until checked on labelled examples. Where the model can't
+  be downloaded, a hash n-gram embedder takes over and `/api/engines/health` says so.
 - **Backward-pass slack.** `slack = (min(LCD, check-in) - now) - holiday - dependency - priority`,
   with 120 min for pending Finance or DMC, 120 min for URGENT and 60 min for HIGH. HEALTHY above 4 h,
   AT_RISK from 0.5 h to 4 h or on a third repeat contact, BREACHED at 0.5 h or less.
@@ -66,12 +69,21 @@ The tests generate their own random signing key on every run.
 credential-bearing URLs. It runs as the local pre-commit hook (`scripts/install-hooks.sh`) and in CI on
 every push. Placeholders such as `<set-locally>` are allowed; real values never are.
 
-## Still to land (by milestone)
+## Engines
 
-1. FastEmbed similarity linking and embedding-based intent suggestion (Dec 18).
-2. Hold and return through the Finance queue, regional calendars with the simulation endpoint, and
-   0.5 h auto-escalation (after the core, Dec 19).
-3. Insights (c-TF-IDF themes, week-over-week trend, bug link, digest), streamed CSV export with
-   pg-copy-streams and the DuckDB Parquet archive (separate milestone, Dec 21).
-4. 55K-row seed for the export benchmark (Dec 22).
-5. Near-realtime sync: 5 s polling now; SSE design written up in the README.
+`packages/engines` registers its routes inside the API (`registerEngines` in `buildApp`), using the
+API's own login check, so role and agency rules are the same everywhere. Creating a ticket calls the
+intent suggester when the requester picked no intent (stored as SUGGESTED, which staff can override)
+and the resolver for similar contacts. Lead-only routes: `/api/insights/themes`,
+`/api/export/tickets.csv` (Postgres COPY streamed straight to the response, no row cap). Staff:
+`/api/tickets/:id/links`, `/api/tickets/:id/digest`. Resolved and closed tickets older than 90 days
+can be copied to Parquet with `npm run archive` in `packages/engines` (DuckDB); source rows are kept.
+
+## Known limits
+
+- FastEmbed needs to download its model once. Offline, or where the model host is blocked, linking and
+  themes run on the hash n-gram fallback; results are coarser and the health route reports it.
+- Availability, shifts and regional calendars are simulated (`/api/sim/*`, only while the clock is frozen).
+- Near-realtime sync: the deck plans short-interval polling of the queue; SSE is the upgrade path. Not
+  built into the UI yet.
+- Demo login is passwordless and loopback only; there is no real identity provider.
