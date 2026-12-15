@@ -1,0 +1,318 @@
+// ChronoCase API. Routes follow packages/shared/src/api.mjs; bodies follow its zod schemas.
+import Fastify from 'fastify';
+import { randomBytes } from 'node:crypto';
+import {
+  LoginInput, CreateTicketInput, TicketQuery, AssignInput, StatusInput, EscalateInput, IntentInput,
+  CommentInput, OpenEnvelopeInput, EnvelopeMessageInput, can, canTransition, GENERIC_TARGETS, normalizeBookingRef,
+} from '@chronocase/shared';
+import { HttpError, badRequest, unauthorized, forbidden, notFound, conflict } from './errors.mjs';
+import { signToken, verifyToken } from './auth.mjs';
+import { routeTicket, listAgents } from './routing.mjs';
+import { suggestIntent } from './intent.mjs';
+import { computeSla } from './sla.mjs';
+import { TICKET_INCLUDE, DETAIL_INCLUDE, summary, detail, userPublic, routingAddress } from './present.mjs';
+
+const STAFF_ROLES = ['AGENT', 'ESCALATION_MANAGER'];
+
+function parse(schema, value) {
+  const result = schema.safeParse(value ?? {});
+  if (!result.success) {
+    const issue = result.error.issues[0];
+    throw badRequest(`${issue.path.join('.') || 'body'}: ${issue.message}`);
+  }
+  return result.data;
+}
+
+function require(user, permission) {
+  if (!can(user.role, permission)) throw forbidden();
+}
+
+const ticketId = raw => {
+  if (!/^[1-9]\d{0,9}$/.test(String(raw))) throw notFound('Ticket not found');
+  return Number(raw);
+};
+
+export async function buildApp({ prisma, clock, jwtSecret = 'dev-only-secret', webOrigin = 'http://localhost:3000' }) {
+  const app = Fastify({ logger: false });
+
+  app.addHook('onRequest', async (req, reply) => {
+    reply.header('Access-Control-Allow-Origin', webOrigin);
+    reply.header('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    reply.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') return reply.code(204).send();
+  });
+
+  app.setErrorHandler((err, req, reply) => {
+    if (err instanceof HttpError) return reply.code(err.status).send({ error: { code: err.code, message: err.message } });
+    if (err.validation || err.statusCode === 400) return reply.code(400).send({ error: { code: 'BAD_REQUEST', message: err.message } });
+    req.log?.error?.(err);
+    return reply.code(500).send({ error: { code: 'BAD_REQUEST', message: 'Unexpected server error' } });
+  });
+
+  async function currentUser(req) {
+    const header = req.headers.authorization ?? '';
+    const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+    if (!token) throw unauthorized();
+    let payload;
+    try { payload = await verifyToken(token, jwtSecret); } catch { throw unauthorized('Session expired or invalid'); }
+    const user = await prisma.user.findUnique({ where: { id: payload.sub }, include: { agency: true } });
+    if (!user) throw unauthorized();
+    return user;
+  }
+
+  // Loads a ticket the viewer may see; anything outside a requester's agency is reported as not found.
+  async function visibleTicket(db, user, id, include = DETAIL_INCLUDE) {
+    const ticket = await db.ticket.findUnique({ where: { id }, include });
+    if (!ticket || (user.role === 'REQUESTER' && ticket.agencyId !== user.agencyId)) throw notFound('Ticket not found');
+    return ticket;
+  }
+
+  const event = (db, ticket, { type, actorId = null, visibility = 'INTERNAL', message, payload = {} }) =>
+    db.caseEvent.create({ data: { bookingCaseId: ticket.bookingCaseId, ticketId: ticket.id, type, actorId, visibility, message, payload, createdAt: clock() } });
+
+  // Optimistic write: only succeeds if nobody changed the ticket since we read it.
+  async function bump(db, ticket, data) {
+    const { count } = await db.ticket.updateMany({ where: { id: ticket.id, version: ticket.version }, data: { ...data, version: ticket.version + 1, updatedAt: clock() } });
+    if (count !== 1) throw conflict('The ticket changed since you loaded it; reload and try again');
+  }
+
+  const respond = async (db, user, id) => detail(await visibleTicket(db, user, id), user, clock());
+
+  app.get('/api/health', async () => ({ ok: true }));
+
+  app.post('/api/auth/login', async req => {
+    const { email } = parse(LoginInput, req.body);
+    const user = await prisma.user.findUnique({ where: { email: email.toLowerCase() }, include: { agency: true } });
+    if (!user) throw unauthorized('Unknown demo account');
+    return { token: await signToken(user, jwtSecret), user: userPublic(user) };
+  });
+
+  app.get('/api/me', async req => userPublic(await currentUser(req)));
+
+  app.get('/api/agents', async req => {
+    const user = await currentUser(req);
+    if (user.role === 'REQUESTER') throw forbidden();
+    return listAgents({ prisma, now: clock() });
+  });
+
+  app.get('/api/tickets', async req => {
+    const user = await currentUser(req);
+    const q = parse(TicketQuery, req.query);
+    const where = {};
+    if (user.role === 'REQUESTER') where.agencyId = user.agencyId;
+    else if (q.view === 'mine') where.assigneeId = user.id;
+    else if (q.view === 'queue') where.status = { notIn: ['RESOLVED', 'CLOSED'] };
+    else if (q.view === 'escalations') where.status = 'ESCALATED';
+    if (q.queue && user.role !== 'REQUESTER') where.queue = q.queue;
+    if (q.status) where.status = q.status;
+    if (q.bookingRef) where.bookingCase = { bookingRef: normalizeBookingRef(q.bookingRef) ?? q.bookingRef.trim().toUpperCase() };
+    const rows = await prisma.ticket.findMany({ where, include: TICKET_INCLUDE });
+    const now = clock();
+    const items = rows.map(t => summary(t, now)).sort((a, b) => b.sla.qscore - a.sla.qscore || a.id - b.id);
+    return { items, total: items.length };
+  });
+
+  app.get('/api/tickets/:id', async req => {
+    const user = await currentUser(req);
+    return respond(prisma, user, ticketId(req.params.id));
+  });
+
+  app.post('/api/tickets', async (req, reply) => {
+    const user = await currentUser(req);
+    require(user, 'ticket:create');
+    const body = parse(CreateTicketInput, req.body);
+    let agency;
+    if (user.role === 'REQUESTER') agency = user.agency;
+    else {
+      if (!body.agencyId) throw badRequest('agencyId: required when staff create a ticket');
+      agency = await prisma.agency.findUnique({ where: { id: body.agencyId } });
+      if (!agency) throw badRequest('agencyId: unknown agency');
+    }
+    const bookingRef = normalizeBookingRef(body.bookingRef) ?? normalizeBookingRef(`${body.title} ${body.description}`) ??
+      body.bookingRef.trim().toUpperCase();
+    const intent = body.intent
+      ? { code: body.intent, source: 'SELECTED', confidence: null }
+      : { ...suggestIntent(`${body.title} ${body.description}`), source: 'SUGGESTED' };
+    const now = clock();
+    const route = await routeTicket({ prisma, now, agency, priority: body.priority });
+
+    const id = await prisma.$transaction(async tx => {
+      const dates = { ...(body.checkIn && { checkIn: new Date(body.checkIn) }), ...(body.lcd && { lcd: new Date(body.lcd) }) };
+      const bookingCase = await tx.bookingCase.upsert({
+        where: { agencyId_bookingRef: { agencyId: agency.id, bookingRef } },
+        create: { agencyId: agency.id, bookingRef, ...dates, createdAt: now },
+        update: dates,
+        include: { tickets: { select: { id: true }, orderBy: { id: 'asc' } } },
+      });
+      const priors = bookingCase.tickets.map(t => t.id);
+      const repeatCount = priors.length + 1;
+      const draft = { priority: body.priority, financePending: body.financePending, dmcPending: body.dmcPending };
+      const sla = computeSla({ now, bookingCase, ticket: draft, tier: agency.tier, repeatCount });
+      const ticket = await tx.ticket.create({
+        data: {
+          bookingCaseId: bookingCase.id, agencyId: agency.id, requesterId: user.role === 'REQUESTER' ? user.id : null,
+          title: body.title, description: body.description, priority: body.priority,
+          status: route.assigneeId ? 'OPEN' : 'NEW', queue: route.queue, assigneeId: route.assigneeId,
+          intent: intent.code, intentSource: intent.source, intentConfidence: intent.confidence,
+          financePending: body.financePending, dmcPending: body.dmcPending, ...sla,
+          routingRuleId: route.ruleId, routingAuditReason: route.reason, createdAt: now, updatedAt: now,
+        },
+      });
+      await tx.bookingCase.update({ where: { id: bookingCase.id }, data: { repeatCount } });
+      await event(tx, ticket, { type: 'CREATED', actorId: user.id, visibility: 'PUBLIC', message: `Ticket created by ${user.name}` });
+      if (priors.length) {
+        await event(tx, ticket, { type: 'LINKED', visibility: 'PUBLIC', payload: { priors },
+          message: `Linked to earlier contacts ${priors.map(p => `#${p}`).join(', ')} on ${bookingRef}` });
+      }
+      await event(tx, ticket, { type: 'ROUTED', message: route.reason, payload: { ruleId: route.ruleId, queue: route.queue } });
+      if (route.assigneeId) {
+        const agent = await tx.user.findUnique({ where: { id: route.assigneeId } });
+        await event(tx, ticket, { type: 'ASSIGNED', message: `Assigned to ${agent.name}`, payload: { assigneeId: agent.id } });
+        await event(tx, ticket, { type: 'STATUS_CHANGED', visibility: 'PUBLIC', message: 'Status NEW -> OPEN' });
+      }
+      return ticket.id;
+    });
+    return reply.code(201).send(await respond(prisma, user, id));
+  });
+
+  app.post('/api/tickets/:id/escalate', async req => {
+    const user = await currentUser(req);
+    const id = ticketId(req.params.id);
+    const ticket = await visibleTicket(prisma, user, id, TICKET_INCLUDE);
+    require(user, 'ticket:escalate');
+    const { reason } = parse(EscalateInput, req.body);
+    if (ticket.status === 'ESCALATED') return respond(prisma, user, id); // idempotent: no second event
+    if (!canTransition(ticket.status, 'ESCALATED')) throw conflict(`A ${ticket.status} ticket cannot be escalated`);
+    await prisma.$transaction(async tx => {
+      await bump(tx, ticket, { status: 'ESCALATED', queue: 'ESCALATIONS', assigneeId: null, escalatedAt: clock() });
+      await event(tx, ticket, { type: 'ESCALATED', actorId: user.id, visibility: 'PUBLIC',
+        message: 'Escalated to the Escalation Manager queue', payload: { reason: reason ?? null, from: ticket.status } });
+    });
+    return respond(prisma, user, id);
+  });
+
+  app.post('/api/tickets/:id/claim', async req => {
+    const user = await currentUser(req);
+    const id = ticketId(req.params.id);
+    const ticket = await visibleTicket(prisma, user, id, TICKET_INCLUDE);
+    require(user, 'ticket:claim');
+    if (ticket.status !== 'ESCALATED') throw conflict('Only escalated tickets can be claimed');
+    if (ticket.assigneeId === user.id) return respond(prisma, user, id);
+    if (ticket.assigneeId) throw conflict(`Already claimed by ${ticket.assignee.name}`);
+    await prisma.$transaction(async tx => {
+      await bump(tx, ticket, { assigneeId: user.id });
+      await event(tx, ticket, { type: 'CLAIMED', actorId: user.id, visibility: 'PUBLIC', message: `Claimed by ${user.name}` });
+    });
+    return respond(prisma, user, id);
+  });
+
+  app.post('/api/tickets/:id/assign', async req => {
+    const user = await currentUser(req);
+    const id = ticketId(req.params.id);
+    const ticket = await visibleTicket(prisma, user, id, TICKET_INCLUDE);
+    require(user, 'ticket:assign');
+    const { assigneeId, expectedVersion } = parse(AssignInput, req.body);
+    if (expectedVersion != null && expectedVersion !== ticket.version) throw conflict('The ticket changed since you loaded it');
+    let target = null;
+    if (assigneeId) {
+      target = await prisma.user.findUnique({ where: { id: assigneeId } });
+      if (!target || !STAFF_ROLES.includes(target.role)) throw badRequest('assigneeId: must be an agent or escalation manager');
+    }
+    if ((ticket.assigneeId ?? null) === (target?.id ?? null)) return respond(prisma, user, id);
+    // Side-conversation participants are deliberately untouched: recipients survive reassignment.
+    await prisma.$transaction(async tx => {
+      await bump(tx, ticket, { assigneeId: target?.id ?? null });
+      const from = ticket.assignee?.name;
+      await event(tx, ticket, target
+        ? { type: 'ASSIGNED', actorId: user.id, message: from ? `Reassigned from ${from} to ${target.name}` : `Assigned to ${target.name}`, payload: { assigneeId: target.id } }
+        : { type: 'UNASSIGNED', actorId: user.id, message: `Unassigned from ${from}` });
+    });
+    return respond(prisma, user, id);
+  });
+
+  app.post('/api/tickets/:id/status', async req => {
+    const user = await currentUser(req);
+    const id = ticketId(req.params.id);
+    const ticket = await visibleTicket(prisma, user, id, TICKET_INCLUDE);
+    require(user, 'ticket:status');
+    const { to, expectedVersion } = parse(StatusInput, req.body);
+    if (expectedVersion != null && expectedVersion !== ticket.version) throw conflict('The ticket changed since you loaded it');
+    if (!GENERIC_TARGETS.includes(to)) throw conflict(`Use the dedicated action to move a ticket to ${to}`);
+    if (!canTransition(ticket.status, to)) throw conflict(`Cannot move a ${ticket.status} ticket to ${to}`);
+    await prisma.$transaction(async tx => {
+      await bump(tx, ticket, { status: to });
+      await event(tx, ticket, { type: 'STATUS_CHANGED', actorId: user.id, visibility: 'PUBLIC', message: `Status ${ticket.status} -> ${to}` });
+    });
+    return respond(prisma, user, id);
+  });
+
+  app.post('/api/tickets/:id/intent', async req => {
+    const user = await currentUser(req);
+    const id = ticketId(req.params.id);
+    const ticket = await visibleTicket(prisma, user, id, TICKET_INCLUDE);
+    require(user, 'ticket:intent');
+    const { intent } = parse(IntentInput, req.body);
+    await prisma.$transaction(async tx => {
+      await bump(tx, ticket, { intent, intentSource: 'OVERRIDE', intentConfidence: null });
+      await event(tx, ticket, { type: 'INTENT_CHANGED', actorId: user.id, message: `Intent changed from ${ticket.intent} to ${intent}` });
+    });
+    return respond(prisma, user, id);
+  });
+
+  app.post('/api/tickets/:id/comments', async req => {
+    const user = await currentUser(req);
+    const id = ticketId(req.params.id);
+    const ticket = await visibleTicket(prisma, user, id, TICKET_INCLUDE);
+    require(user, 'comment:public');
+    const { body, internal } = parse(CommentInput, req.body);
+    if (internal) require(user, 'comment:internal');
+    await prisma.$transaction(async tx => {
+      await tx.ticketComment.create({ data: { ticketId: id, authorId: user.id, body, internal, createdAt: clock() } });
+      await event(tx, ticket, { type: 'COMMENT_ADDED', actorId: user.id, visibility: internal ? 'INTERNAL' : 'PUBLIC',
+        message: internal ? `Internal note by ${user.name}` : `Reply by ${user.name}` });
+    });
+    return respond(prisma, user, id);
+  });
+
+  app.post('/api/tickets/:id/envelopes', async req => {
+    const user = await currentUser(req);
+    const id = ticketId(req.params.id);
+    const ticket = await visibleTicket(prisma, user, id, TICKET_INCLUDE);
+    require(user, 'envelope:write');
+    const body = parse(OpenEnvelopeInput, req.body);
+    const seen = new Set();
+    const participants = [...body.to.map(email => ({ email, role: 'TO' })), ...body.cc.map(email => ({ email, role: 'CC' }))]
+      .map(p => ({ ...p, email: p.email.toLowerCase() }))
+      .filter(p => !seen.has(p.email) && seen.add(p.email));
+    const token = randomBytes(8).toString('hex').slice(0, 10);
+    await prisma.$transaction(async tx => {
+      await tx.envelopeChannel.create({
+        data: {
+          ticketId: id, kind: body.kind, subject: body.subject, routingToken: token, createdById: user.id, createdAt: clock(),
+          participants: { create: participants.map(p => ({ ...p, isPinned: true })) },
+          messages: { create: [{ fromEmail: routingAddress(token), body: body.body, deliveredToList: participants.map(p => p.email), createdAt: clock() }] },
+        },
+      });
+      await event(tx, ticket, { type: 'ENVELOPE_OPENED', actorId: user.id,
+        message: `${body.kind === 'SUPPLIER' ? 'Supplier' : 'Agency'} side conversation opened with ${body.to.join(', ')}` });
+    });
+    return respond(prisma, user, id);
+  });
+
+  app.post('/api/envelopes/:envelopeId/messages', async req => {
+    const user = await currentUser(req);
+    require(user, 'envelope:write');
+    const { body } = parse(EnvelopeMessageInput, req.body);
+    const envelope = await prisma.envelopeChannel.findUnique({ where: { id: String(req.params.envelopeId) }, include: { participants: true } });
+    if (!envelope) throw notFound('Side conversation not found');
+    const ticket = await visibleTicket(prisma, user, envelope.ticketId, TICKET_INCLUDE);
+    const recipients = envelope.participants.filter(p => p.isPinned).map(p => p.email).sort();
+    await prisma.$transaction(async tx => {
+      await tx.envelopeMessage.create({ data: { envelopeId: envelope.id, fromEmail: routingAddress(envelope.routingToken), body, deliveredToList: recipients, createdAt: clock() } });
+      await event(tx, ticket, { type: 'ENVELOPE_MESSAGE', actorId: user.id, message: `Message sent to ${recipients.join(', ')}` });
+    });
+    return respond(prisma, user, envelope.ticketId);
+  });
+
+  return app;
+}

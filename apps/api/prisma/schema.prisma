@@ -1,0 +1,226 @@
+// ChronoCase data model: the nine entities from the G14 deck.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  REQUESTER
+  AGENT
+  ESCALATION_MANAGER
+  LEAD
+}
+
+enum Region {
+  MEA
+  EU
+}
+
+enum Tier {
+  PLATINUM
+  GOLD
+  SILVER
+  BRONZE
+}
+
+enum Status {
+  NEW
+  OPEN
+  PENDING
+  ESCALATED
+  RESOLVED
+  CLOSED
+}
+
+enum Priority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum SlaState {
+  HEALTHY
+  AT_RISK
+  BREACHED
+}
+
+enum Queue {
+  TRIAGE
+  MEA_OPS
+  EU_OPS
+  FINANCE
+  ESCALATIONS
+}
+
+enum IntentSource {
+  SELECTED
+  SUGGESTED
+  OVERRIDE
+}
+
+enum EnvelopeKind {
+  SUPPLIER
+  AGENCY
+}
+
+enum ParticipantRole {
+  TO
+  CC
+}
+
+enum Visibility {
+  PUBLIC
+  INTERNAL
+}
+
+model Agency {
+  id        String        @id @default(cuid())
+  code      String        @unique
+  name      String
+  region    Region
+  tier      Tier
+  createdAt DateTime      @default(now())
+  users     User[]
+  cases     BookingCase[]
+  tickets   Ticket[]
+}
+
+model User {
+  id         String          @id @default(cuid())
+  email      String          @unique
+  name       String
+  role       Role
+  agencyId   String?
+  agency     Agency?         @relation(fields: [agencyId], references: [id])
+  region     Region?
+  skills     String[]
+  shiftStart Int? // UTC hour the shift starts, inclusive
+  shiftEnd   Int? // UTC hour the shift ends, exclusive
+  createdAt  DateTime        @default(now())
+  requested  Ticket[]        @relation("requester")
+  assigned   Ticket[]        @relation("assignee")
+  comments   TicketComment[]
+  events     CaseEvent[]
+}
+
+/// The stateful parent: one per (agency, booking reference). References never link across agencies.
+model BookingCase {
+  id          String      @id @default(cuid())
+  agencyId    String
+  agency      Agency      @relation(fields: [agencyId], references: [id])
+  bookingRef  String
+  checkIn     DateTime?
+  lcd         DateTime?
+  repeatCount Int         @default(0)
+  createdAt   DateTime    @default(now())
+  tickets     Ticket[]
+  events      CaseEvent[]
+
+  @@unique([agencyId, bookingRef])
+}
+
+model Ticket {
+  id                 Int               @id @default(autoincrement())
+  bookingCaseId      String
+  bookingCase        BookingCase       @relation(fields: [bookingCaseId], references: [id])
+  agencyId           String
+  agency             Agency            @relation(fields: [agencyId], references: [id])
+  requesterId        String?
+  requester          User?             @relation("requester", fields: [requesterId], references: [id])
+  title              String
+  description        String            @default("")
+  status             Status            @default(NEW)
+  priority           Priority          @default(NORMAL)
+  queue              Queue             @default(TRIAGE)
+  assigneeId         String?
+  assignee           User?             @relation("assignee", fields: [assigneeId], references: [id])
+  intent             String
+  intentSource       IntentSource
+  intentConfidence   Float?
+  financePending     Boolean           @default(false)
+  dmcPending         Boolean           @default(false)
+  slaState           SlaState          @default(HEALTHY)
+  slackMinutes       Int?
+  qscore             Float             @default(0)
+  routingRuleId      String?
+  routingAuditReason String?
+  version            Int               @default(1)
+  escalatedAt        DateTime?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  comments           TicketComment[]
+  envelopes          EnvelopeChannel[]
+  events             CaseEvent[]
+
+  @@index([agencyId, status])
+  @@index([queue, status])
+}
+
+model TicketComment {
+  id        String   @id @default(cuid())
+  ticketId  Int
+  ticket    Ticket   @relation(fields: [ticketId], references: [id])
+  authorId  String
+  author    User     @relation(fields: [authorId], references: [id])
+  body      String
+  internal  Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
+
+/// A side conversation with a supplier or an agency. Its participants are pinned and survive reassignment.
+model EnvelopeChannel {
+  id           String                @id @default(cuid())
+  ticketId     Int
+  ticket       Ticket                @relation(fields: [ticketId], references: [id])
+  kind         EnvelopeKind
+  subject      String
+  routingToken String                @unique
+  createdById  String
+  createdAt    DateTime              @default(now())
+  participants EnvelopeParticipant[]
+  messages     EnvelopeMessage[]
+}
+
+model EnvelopeParticipant {
+  id         String          @id @default(cuid())
+  envelopeId String
+  envelope   EnvelopeChannel @relation(fields: [envelopeId], references: [id])
+  email      String
+  role       ParticipantRole
+  isPinned   Boolean         @default(true)
+
+  @@unique([envelopeId, email])
+}
+
+model EnvelopeMessage {
+  id              String          @id @default(cuid())
+  envelopeId      String
+  envelope        EnvelopeChannel @relation(fields: [envelopeId], references: [id])
+  fromEmail       String
+  body            String
+  deliveredToList String[]
+  createdAt       DateTime        @default(now())
+}
+
+/// Append-only timeline. Every state change writes one in the same transaction.
+model CaseEvent {
+  id            String      @id @default(cuid())
+  bookingCaseId String
+  bookingCase   BookingCase @relation(fields: [bookingCaseId], references: [id])
+  ticketId      Int?
+  ticket        Ticket?     @relation(fields: [ticketId], references: [id])
+  type          String
+  actorId       String?
+  actor         User?       @relation(fields: [actorId], references: [id])
+  visibility    Visibility  @default(INTERNAL)
+  message       String
+  payload       Json        @default("{}")
+  createdAt     DateTime    @default(now())
+
+  @@index([ticketId, createdAt])
+}
