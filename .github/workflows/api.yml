@@ -34,9 +34,9 @@ jobs:
           scripts/secret-scan.sh "$from..HEAD"
 
   api-tests:
-    name: Shared + API tests (Postgres 16)
+    name: Shared, API and engine tests (Postgres 16)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
     services:
@@ -66,8 +66,18 @@ jobs:
         run: npm ci && npm test
       - name: API tests
         working-directory: apps/api
+        env:
+          CHRONOCASE_EMBEDDER: hash
         run: |
+          (cd ../../packages/engines && npm ci)
           npm ci
           npx prisma db push --skip-generate
           npx prisma generate
           npm test
+      - name: Engine tests (hash embedder, offline)
+        working-directory: packages/engines
+        env:
+          CHRONOCASE_EMBEDDER: hash
+        run: |
+          npm ci
+          node --test --test-concurrency=1 src/*.test.mjs test/*.test.mjs
