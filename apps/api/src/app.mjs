@@ -1,3 +1,5 @@
+import { registerEngines, resolveForCreate } from '@chronocase/engines/plugin';
+import { classifyIntent } from '@chronocase/engines';
 // ChronoCase API. Routes follow packages/shared/src/api.mjs; bodies follow its zod schemas.
 import Fastify from 'fastify';
 import { randomBytes } from 'node:crypto';
@@ -8,7 +10,6 @@ import {
 import { HttpError, badRequest, unauthorized, forbidden, notFound, conflict } from './errors.mjs';
 import { signToken, verifyToken } from './auth.mjs';
 import { routeTicket, listAgents } from './routing.mjs';
-import { suggestIntent } from './intent.mjs';
 import { computeSla, storedSla } from './sla.mjs';
 import { sweepSla } from './sweep.mjs';
 import { listOutages, addOutage } from './simulation.mjs';
@@ -168,9 +169,10 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     }
     const bookingRef = normalizeBookingRef(body.bookingRef) ?? normalizeBookingRef(`${body.title} ${body.description}`) ??
       body.bookingRef.trim().toUpperCase();
+    // Two-level intent: the requester's pick wins; otherwise rules first, then FastEmbed prototypes (engines).
     const intent = body.intent
       ? { code: body.intent, source: 'SELECTED', confidence: null }
-      : { ...suggestIntent(`${body.title} ${body.description}`), source: 'SUGGESTED' };
+      : await classifyIntent(`${body.title}. ${body.description}`).then(r => ({ code: r.code, source: 'SUGGESTED', confidence: r.confidence }));
     // Finance is a workflow step, not a login role: a refund starts with Finance sign-off pending.
     // Requesters never set internal dependency flags; staff may set them explicitly.
     const staff = user.role !== 'REQUESTER';
@@ -178,11 +180,17 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     const dmcPending = staff ? body.dmcPending : false;
     const now = clock();
     const route = await routeTicket({ prisma, now, agency, priority: body.priority });
+    // Entity resolver (engines): exact reference first, then same-agency similarity inside the link window.
+    // An AUTO_SIMILAR match joins that booking case provisionally; identical references across agencies never link.
+    const resolved = await resolveForCreate(prisma, { agencyId: agency.id, bookingRef, title: body.title, description: body.description,
+      intentCode: intent.code, now });
+    const similarCase = resolved.linkType === 'AUTO_SIMILAR' && resolved.bookingCaseId
+      ? await prisma.bookingCase.findFirst({ where: { id: resolved.bookingCaseId, agencyId: agency.id } }) : null;
 
     const id = await prisma.$transaction(async tx => {
       const dates = { ...(body.checkIn && { checkIn: new Date(body.checkIn) }), ...(body.lcd && { lcd: new Date(body.lcd) }) };
       const bookingCase = await tx.bookingCase.upsert({
-        where: { agencyId_bookingRef: { agencyId: agency.id, bookingRef } },
+        where: { agencyId_bookingRef: { agencyId: agency.id, bookingRef: similarCase?.bookingRef ?? bookingRef } },
         create: { agencyId: agency.id, bookingRef, ...dates, createdAt: now },
         update: dates,
         include: { tickets: { select: { id: true }, orderBy: { id: 'asc' } } },
@@ -204,8 +212,12 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
       await tx.bookingCase.update({ where: { id: bookingCase.id }, data: { repeatCount } });
       await event(tx, ticket, { type: 'CREATED', actorId: user.id, visibility: 'PUBLIC', message: `Ticket created by ${user.name}` });
       if (priors.length) {
-        await event(tx, ticket, { type: 'LINKED', visibility: 'PUBLIC', payload: { priors },
-          message: `Linked to earlier contacts ${priors.map(p => `#${p}`).join(', ')} on ${bookingRef}` });
+        const auto = Boolean(similarCase);
+        await event(tx, ticket, { type: 'LINKED', visibility: 'PUBLIC',
+          payload: { priors, linkType: auto ? 'AUTO_SIMILAR' : 'EXACT_REF', score: auto ? resolved.score : 1, provisional: auto },
+          message: auto
+            ? `Provisionally linked to similar contacts ${priors.map(p => `#${p}`).join(', ')} on ${bookingCase.bookingRef} (similarity ${resolved.score})`
+            : `Linked to earlier contacts ${priors.map(p => `#${p}`).join(', ')} on ${bookingRef}` });
       }
       await event(tx, ticket, { type: 'ROUTED', message: route.reason, payload: { ruleId: route.ruleId, queue: route.queue } });
       if (route.assigneeId) {
@@ -438,5 +450,8 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     return respond(prisma, user, envelope.ticketId);
   });
 
+  // Engine routes: intent suggest, link preview, ticket links, digest, insights themes, streamed CSV export.
+  // They reuse this API's session check, so roles, agency scope and error shapes stay identical.
+  await registerEngines(app, { prisma, clock, authenticate: req => currentUser(req) });
   return app;
 }

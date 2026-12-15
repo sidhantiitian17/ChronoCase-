@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "description": "ChronoCase API: Fastify + Prisma + PostgreSQL 16.",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "db:push": "prisma db push --skip-generate",
     "db:reset": "prisma db push --force-reset --skip-generate",
@@ -14,6 +16,7 @@
     "test": "node --test --test-concurrency=1 test/*.test.mjs"
   },
   "dependencies": {
+    "@chronocase/engines": "file:../../packages/engines",
     "@chronocase/shared": "file:../../packages/shared",
     "@gorules/zen-engine": "^0.47.0",
     "@prisma/client": "^6.19.0",

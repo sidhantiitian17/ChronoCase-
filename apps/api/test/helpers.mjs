@@ -1,4 +1,5 @@
 // Test harness: a seeded disposable database and an in-process app with the fixture clock.
+process.env.CHRONOCASE_EMBEDDER ??= 'hash'; // offline, deterministic embedder for tests
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
