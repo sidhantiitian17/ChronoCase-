@@ -38,3 +38,18 @@ test('lead CSV adapter uses the declared filters and rejects non-CSV payloads', 
   assert.match(await response.text(), /1,Fixture/);
   await assert.rejects(apiClient({ transport: async () => Response.json({ items: [] }) }).exportCsv(), { code: 'INVALID_RESPONSE' });
 });
+
+test('queue list retains the next offset and forwards an explicit page without dropping filters', async () => {
+  const client = apiClient({ transport: async url => {
+    const query = new URL(url, 'http://127.0.0.1').searchParams;
+    assert.equal(query.get('view'), 'all');
+    assert.equal(query.get('bookingRef'), 'TBOH-77419');
+    assert.equal(query.get('offset'), '200');
+    assert.equal(query.has('limit'), false);
+    return Response.json({ items: [], total: 55010, nextOffset: 400 });
+  } });
+  const page = await client.list('all', { bookingRef: 'TBOH-77419', offset: 200 });
+  assert.deepEqual(page, { items: [], total: 55010, nextOffset: 400 });
+  assert.throws(() => client.list('all', { offset: -1 }), TypeError);
+  assert.throws(() => client.list('all', { limit: 501 }), TypeError);
+});

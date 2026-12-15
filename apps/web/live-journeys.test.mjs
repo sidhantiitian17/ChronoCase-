@@ -36,7 +36,7 @@ test('live A+D: create, isolate, escalate, claim and persistence across reload',
   const { page, browser, detail } = await start();
   try {
     await login(page, 'dxb');
-    await page.getByLabel('Booking reference').fill('TBOH-774I9');
+    await page.getByLabel('Booking reference', { exact: true }).fill('TBOH-774I9');
     await page.getByLabel('Title', { exact: true }).fill('Third contact · live refund test');
     await page.getByLabel('Intent', { exact: true }).selectOption('REFUND::STATUS');
     await page.getByLabel('Check-in (local time)').fill(FIXTURE.checkIn.slice(0,16));
@@ -102,7 +102,7 @@ test('live B: urgent ticket routes to a regional owner, then can be unassigned',
   try {
     await login(page, 'dxb');
     const title = 'Urgent · live routing test';
-    await page.getByLabel('Booking reference').fill('TBOH-66002');
+    await page.getByLabel('Booking reference', { exact: true }).fill('TBOH-66002');
     await page.getByLabel('Title', { exact: true }).fill(title);
     await page.getByLabel('Priority', { exact: true }).selectOption('URGENT');
     await page.getByLabel('Intent', { exact: true }).selectOption('AMENDMENT::DATE_CHANGE');
@@ -125,6 +125,11 @@ test('live E: lead opens an exact theme example and downloads the full CSV', {
   const { page, browser, detail } = await start();
   try {
     await login(page, 'vikram');
+    const loadMore = page.getByRole('button', { name: 'Load more tickets', exact: true });
+    if (await loadMore.count()) {
+      await loadMore.click();
+      await page.getByText(/^400 of .* tickets loaded$/).waitFor();
+    }
     await page.getByRole('button', { name: 'Insights', exact: true }).click();
     const themes = page.getByRole('region', { name: 'Weekly themes' });
     const example = themes.getByRole('button', { name: /^#\d+/ }).first();
@@ -138,5 +143,49 @@ test('live E: lead opens an exact theme example and downloads the full CSV', {
     const csv = await readFile(await (await downloaded).path(), 'utf8');
     assert.match(csv, /^id,booking_ref,agency_code,/);
     assert.ok(csv.split(/\r?\n/).filter(line => /^\d+,/.test(line)).length >= 55_000);
+  } finally { await browser.close(); }
+});
+
+test('live calendar: staff can inspect regional closures and advance the frozen clock', {
+  skip: !enabled,
+  timeout: 90_000,
+}, async () => {
+  const { page, browser } = await start();
+  try {
+    await login(page, 'elena');
+    await page.getByRole('button', { name: 'Calendar', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Regional calendar' });
+    await dialog.getByText('Frozen demo clock', { exact: true }).waitFor();
+    await dialog.getByRole('region', { name: 'Regional closures' }).waitFor();
+    const before = await dialog.getByRole('region', { name: 'Simulation clock' }).innerText();
+    await dialog.getByRole('button', { name: '+30 min', exact: true }).click();
+    await dialog.getByText(/SLA changes, .* escalations/).waitFor({ timeout: 60_000 });
+    assert.notEqual(await dialog.getByRole('region', { name: 'Simulation clock' }).innerText(), before);
+    await dialog.getByRole('button', { name: 'Close calendar' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+  } finally { await browser.close(); }
+});
+
+test('live branding uses the signed-in organization and restores the sign-in identity', { skip: !enabled }, async t => {
+  const { page, browser } = await start();
+  try {
+    const loginResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/auth/login');
+    await login(page, 'elena');
+    const signedIn = (await (await loginResponse).json()).user;
+    if (!signedIn.organization) { t.skip('This older API does not return organization branding'); return; }
+    const appearance = signedIn.organization.branding;
+    await page.waitForFunction(name=>document.title.startsWith(name), appearance.productName);
+    assert.ok((await page.locator('.workspace-masthead .brand').innerText()).includes(appearance.productName));
+    const css = await page.locator('main.workspace-main').evaluate(node => ({
+      nav: getComputedStyle(node).getPropertyValue('--brand-nav').trim(),
+      accent: getComputedStyle(node).getPropertyValue('--brand-accent').trim(),
+    }));
+    assert.deepEqual(css, { nav: appearance.primaryColor, accent: appearance.accentColor });
+    await page.getByRole('button', { name: 'Sign out of demo' }).click();
+    await page.getByRole('button', { name: 'Connect to API' }).waitFor();
+    const { branding } = await import('./app/branding.mjs');
+    await page.waitForFunction(name=>document.title.startsWith(name), branding.name);
+    assert.equal(await page.locator('main.workspace-main').evaluate(node=>
+      getComputedStyle(node).getPropertyValue('--brand-accent').trim()), branding.accent);
   } finally { await browser.close(); }
 });

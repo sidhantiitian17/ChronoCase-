@@ -1,4 +1,5 @@
 'use client';
+import Brand from "./brand.jsx";
 import { useEffect, useState } from 'react';
 import LiveWorkbench from './live.jsx';
 import { bookingRef, personas, initial, visible, related, create, change, getEnvelopes, transfer, recordPreview } from '../fixture.mjs';
@@ -33,8 +34,8 @@ function FixtureWorkbench({ onLive }) {
   const actor = personas[role];
   const rows = visible(tickets ?? [], actor);
   const selected = rows.find(t => t.id === ticketId);
-  return <main>
-    <header><div className="brand"><span aria-hidden="true" className="mark">C</span>ChronoCase</div>
+  return <main id="main-content" tabIndex={-1}>
+    <header><Brand />
       <div className="controls"><button onClick={onLive}>Live API</button><label>Demo role <select value={role} onChange={e => { setRole(e.target.value); setTicketId(null); }}>
         {Object.entries(personas).map(([id, p]) => <option key={id} value={id}>{p.name}</option>)}
       </select></label></div></header>
@@ -49,7 +50,7 @@ function FixtureWorkbench({ onLive }) {
       {error ? <div className="notice" role="alert">Could not load local demo data. <button onClick={() => update(initial)}>Reset fixture</button></div>
         : !tickets ? <p className="notice" role="status">Loading tickets…</p>
         : !rows.length ? <p className="notice">No tickets in this queue.</p>
-        : <table><thead><tr><th>Ticket</th><th>Booking</th><th>Status</th></tr></thead><tbody>
+        : <table><caption className="sr-only">Synthetic demo tickets</caption><thead><tr><th>Ticket</th><th>Booking</th><th>Status</th></tr></thead><tbody>
           {rows.map(t => <tr key={t.id}><td><button className="ticket" aria-pressed={t.id === ticketId} onClick={() => setTicketId(t.id)}>
             <strong>{t.subject}</strong><span>#{t.id} · {t.agency}</span></button></td><td className="mono">{t.bookingRef}</td>
             <td><span className={t.status === 'ESCALATED' ? 'status hot' : 'status'}>{t.status}</span></td></tr>)}

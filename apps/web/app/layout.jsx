@@ -1,5 +1,6 @@
 import './styles.css';
-export const metadata = { title: 'ChronoCase · Operations desk', description: 'Travel operations workbench' };
+import { branding, brandingVariables } from './branding.mjs';
+export const metadata = { title: branding.name + ' | Operations desk', description: 'Travel operations workbench' };
 export default function Layout({ children }) {
-  return <html lang="en"><body>{children}</body></html>;
+  return <html lang="en"><body style={brandingVariables(branding)}><a href="#main-content" className="skip-link">Skip to content</a>{children}</body></html>;
 }
