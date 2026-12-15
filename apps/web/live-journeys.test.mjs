@@ -36,7 +36,7 @@ test('live A+D: create, isolate, escalate, claim and persistence across reload',
   const { page, browser, detail } = await start();
   try {
     await login(page, 'dxb');
-    await page.getByLabel('Booking reference').fill('TBOH-774I9');
+    await page.getByLabel('Booking reference', { exact: true }).fill('TBOH-774I9');
     await page.getByLabel('Title', { exact: true }).fill('Third contact · live refund test');
     await page.getByLabel('Intent', { exact: true }).selectOption('REFUND::STATUS');
     await page.getByLabel('Check-in (local time)').fill(FIXTURE.checkIn.slice(0,16));
@@ -102,7 +102,7 @@ test('live B: urgent ticket routes to a regional owner, then can be unassigned',
   try {
     await login(page, 'dxb');
     const title = 'Urgent · live routing test';
-    await page.getByLabel('Booking reference').fill('TBOH-66002');
+    await page.getByLabel('Booking reference', { exact: true }).fill('TBOH-66002');
     await page.getByLabel('Title', { exact: true }).fill(title);
     await page.getByLabel('Priority', { exact: true }).selectOption('URGENT');
     await page.getByLabel('Intent', { exact: true }).selectOption('AMENDMENT::DATE_CHANGE');
