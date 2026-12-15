@@ -123,7 +123,7 @@ test('lead insights open the exact linked ticket in the mocked live HTTP contrac
         token:'fixture-token', user:{ id:'lead', email:FIXTURE.users.vikram, name:'Vikram', role:'LEAD', region:null, agency:null },
       }});
       if (path === '/api/engines/health') return route.fulfill({ json:{
-        embedder:{name:'hash-ngram',model:'synthetic-fallback',fallbackReason:'fixture'},bands:{auto:0.82,suggest:0.65},linkWindowDays:14,
+        embedder:{name:'hash-ngram',model:'synthetic-fallback',fallbackReason:'fixture',state:'test'},bands:{auto:0.82,suggest:0.65},linkWindowDays:14,
       }});
       if (path === '/api/insights/themes') return route.fulfill({ json:{
         weekStart:FIXTURE.now, weekEnd:FIXTURE.checkIn, backend:'fixture', total:42,

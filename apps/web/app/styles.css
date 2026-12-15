@@ -89,7 +89,7 @@
 @media(max-width:550px){.insights-main .theme{grid-template-columns:minmax(0,1fr)}.queue-overview div{padding:9px}.queue-overview dd{font-size:20px}.desk-ticket-table td{padding:6px}}
 
 /* The cutoff strip borrows from a dispatch board: next departure, then exceptions. */
-.workspace-main {--signal:var(--brand-accent,#176d59);--nav:var(--brand-nav,#243955)}
+.workspace-main {--signal:var(--brand-accent-ink,var(--brand-accent,#176d59));--nav:var(--brand-nav,#243955)}
 .workspace-masthead {margin-top:12px;padding:9px 14px;border-radius:10px;background:var(--nav);color:#f5f8fb;border:0;min-height:59px}
 .workspace-masthead .brand small {color:#d0dfeb}
 .workspace-masthead .mark {background:#f1f5fb;color:var(--nav)}
@@ -163,7 +163,7 @@
 /* Desktop workspace: a persistent source list, queue rows, and a focused case inspector. */
 .studio-workspace{--paper:#f7f8fa;--rule:#e0e4ea;--ink:#252b35;--muted:#526176;--sidebar:#edf0f5;max-width:none;padding:0;background:var(--paper);min-height:100vh}
 .studio-workspace .workspace-masthead{margin:0;padding:8px 18px;min-height:53px;border-radius:0;border-bottom:1px solid #d8e0ec;background:#f6f7fa;color:var(--ink)}
-.studio-workspace .workspace-masthead .mark{background:var(--nav);color:#f5f7fc;width:30px;height:30px;border-radius:7px}
+.studio-workspace .workspace-masthead .mark{background:var(--nav);color:var(--brand-nav-text,#f5f7fc);width:30px;height:30px;border-radius:7px}
 .studio-workspace .workspace-masthead .brand{font-size:16px}
 .studio-workspace .workspace-masthead .brand small{margin-top:4px;color:var(--muted);font-size:10px}
 .studio-workspace .workspace-masthead button{color:var(--ink);background:#fff;border-color:#cbd4e0}
@@ -224,58 +224,76 @@
 @media(max-width:850px){.workspace-frame{grid-template-columns:minmax(0,1fr)}.workspace-sidebar{border-right:0;border-bottom:1px solid var(--rule)}.workspace-sidebar nav{display:flex;flex-wrap:wrap;padding:5px 8px;gap:2px}.workspace-sidebar nav p,.sidebar-person{display:none}.workspace-sidebar button{font-size:11px;padding:5px}.studio-workspace .split{grid-template-columns:minmax(0,1fr)}.studio-workspace .split>.desk-detail{border-left:0;border-top:1px solid var(--rule)}.studio-workspace .theme{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:525px){.studio-workspace .workspace-masthead .brand small,.demo-marker{display:none}.studio-workspace .workspace-masthead{padding:7px 8px}.studio-workspace .workspace-masthead button{font-size:10px}.studio-workspace .workspace-intro h1{font-size:27px}}
 
-/* Frosted window chrome, solid working surfaces. Keep color and contrast on actual content. */
+/* Pearl & Juniper: frosted sage chrome and warm, opaque working surfaces. */
 body:has(.studio-workspace) {
   background:
-    radial-gradient(ellipse at 4% 6%, #b6cde4 0%, transparent 41%),
-    radial-gradient(ellipse at 100% 92%, #bbdbd4 0%, transparent 45%),
-    #e9eef3;
+    radial-gradient(ellipse at 5% 1%, #a7c8b3, transparent 46%),
+    radial-gradient(ellipse at 100% 69%, #e7d5b9, transparent 51%),
+    #dce7dc;
   min-height:100vh;
 }
 .studio-workspace {
+  --ink:#223732;--muted:#50675e;--rule:#dbe4d5;
   width:calc(100% - 32px);max-width:1600px;margin:16px auto;
-  min-height:calc(100dvh - 32px);overflow:clip;border:1px solid #f5f9fe;border-radius:15px;
-  background:#e8eef4;
-  box-shadow:0 14px 36px #182d4a26,0 1px 3px #182d4a22;
+  min-height:calc(100dvh - 32px);overflow:clip;border:1px solid #fcfff7;border-radius:16px;
+  background:#e9efe8;
+  box-shadow:0 20px 48px #31524732,0 1px 2px #31524718;
 }
 .studio-workspace .workspace-masthead {
-  background:#f0f5fbda;border-bottom:1px solid #c8d6e5;
-  box-shadow:inset 0 1px 0 #fff;
-  backdrop-filter:blur(18px) saturate(135%);
+  background:#fcfdf6c9;border-bottom:1px solid #bbcbbf;box-shadow:inset 0 1px 0 #fff;
+  backdrop-filter:blur(18px) saturate(125%);
 }
-.studio-workspace .workspace-masthead button{background:#ffffffa6;border-color:#bbc9da}
-.studio-workspace .workspace-masthead button:hover{background:#fff}
+.studio-workspace .workspace-masthead .brand small{color:#50675e}
+.studio-workspace .workspace-masthead button{background:#fbfdf4bb;border-color:#b4c6bb}
+.studio-workspace .workspace-masthead button:hover{background:#fffef7}
+.studio-workspace .demo-marker{color:#365b4b;background:#e4eee2}
 .studio-workspace .workspace-frame{
   position:relative;isolation:isolate;min-height:calc(100dvh - 87px);
-  background:
-    radial-gradient(ellipse at -10% 2%, #a9c3e28c 0%, transparent 51%),
-    radial-gradient(ellipse at 93% 4%, #c7deddea 0%, transparent 44%),
-    #eaf0f5;
+  background:radial-gradient(ellipse at -1% -6%,#99bda5,transparent 49%),
+    radial-gradient(ellipse at 102% 13%,#f2dfbd99,transparent 58%),#edf2e9;
 }
 .studio-workspace .workspace-sidebar {
   position:sticky;top:0;align-self:start;height:calc(100dvh - 87px);min-height:390px;
-  padding:4px 0;background:linear-gradient(145deg,#f7fbff8f,#f2f8ff52);
-  border-right:1px solid #cddbeb;box-shadow:inset -1px 0 0 #f9fbffb3;
-  backdrop-filter:blur(22px) saturate(135%);
+  padding:4px 0;background:linear-gradient(152deg,#f7fbf08f,#e0eed886);
+  border-right:1px solid #b4c7ba;box-shadow:inset -1px 0 #fff8;
+  backdrop-filter:blur(22px) saturate(125%);
 }
-.studio-workspace .workspace-sidebar button[aria-pressed="true"] {
-  background:#ffffffa6;border-color:#ffffffdf;
-  box-shadow:0 1px 2px #455e7e18;color:#1c385c;
+.studio-workspace .workspace-sidebar nav p,.studio-workspace .sidebar-person small{color:#496155}
+.studio-workspace .workspace-sidebar button,.studio-workspace .workspace-sidebar button svg{color:#294b3e}
+.studio-workspace .workspace-sidebar button[aria-pressed="true"]{
+  background:#f8fcf1dd;border-color:#fff;color:#143b30;
+  box-shadow:inset 2px 0 var(--brand-accent,#285345),0 3px 12px #45614816;
 }
-.studio-workspace .workspace-sidebar button:hover{background:#ffffff64}
-.studio-workspace .workspace-content{background:#f8fafc4d}
+.studio-workspace .workspace-sidebar button:hover{background:#fcfef49c}
+.studio-workspace .workspace-content{background:#f8f8eed6;padding-left:23px;padding-right:23px}
+.studio-workspace .workspace-intro h1{
+  font-family:Georgia,serif;font-weight:500;font-size:clamp(32px,3.6vw,41px);
+  letter-spacing:-.05em;color:#294638;
+}
+.studio-workspace .workspace-intro .workspace-context{color:#516a58}
 .studio-workspace .cutoff-board{
-  background:#fbfdffba;border-color:#d1dfed;
-  box-shadow:inset 0 1px 0 #fff;
-  backdrop-filter:blur(14px) saturate(120%);
+  background:#fafcf0bf;border-color:#c8d3bc;box-shadow:inset 0 1px 0 #fff;
+  backdrop-filter:blur(14px) saturate(115%);
 }
+.studio-workspace .cutoff-ticket{background:#f0f5e7;border-color:#ced9c0}
+.studio-workspace .cutoff-ticket:hover{background:#e8efdc}
+.studio-workspace .cutoff-time{color:#294b3e}
 .studio-workspace .cutoff-counts [data-tone="AT_RISK"]{background:#fff8eacc}
 .studio-workspace .cutoff-counts [data-tone="BREACHED"]{background:#fff1eecc}
-.studio-workspace .split{background:#fff;border-color:#d2ddea;box-shadow:0 3px 12px #2139580f}
-.studio-workspace .split>.desk-detail{background:#fff}
-.studio-workspace .insights-main .queue{background:#fff;border-color:#d2ddea}
+.studio-workspace .split{background:#fffef8;border-color:#ccd6c5;box-shadow:0 7px 19px #455a3316}
+.studio-workspace .split>.desk-detail,.studio-workspace .split>.queue{background:#fffef9}
+.studio-workspace .case-heading h2{
+  font-family:Georgia,serif;font-weight:500;color:#294638;
+  font-size:clamp(22px,2.3vw,29px);letter-spacing:-.035em;
+}
+.studio-workspace .queue-filters{background:#f4f6ec}
+.studio-workspace .desk-ticket-table th{background:#eff3e6}
+.studio-workspace .desk-ticket-table .ticket[aria-pressed="true"]{background:#e6efdc;box-shadow:inset 2px 0 #639173}
+.studio-workspace .insights-main .queue{background:#fffef9;border-color:#ccd6c5}
+.studio-workspace .insights-period{background:#eff3e6}
 @media(max-width:850px){
   .studio-workspace{margin:0;width:100%;border-radius:0;border:0;box-shadow:none;min-height:100dvh}
   .studio-workspace .workspace-sidebar{position:static;height:auto;min-height:0}
+  .studio-workspace .workspace-content{padding-left:12px;padding-right:12px}
   .studio-workspace .workspace-frame{min-height:calc(100dvh - 53px)}
 }

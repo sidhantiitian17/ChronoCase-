@@ -6,7 +6,7 @@ import Insights from './insights.jsx';
 import Brand from './brand.jsx';
 import CalendarDrawer from './calendar-drawer.jsx';
 import WorkspaceSidebar from './workspace-sidebar.jsx';
-import { copy } from './branding.mjs';
+import { copy, brandingFor, brandingVariables } from './branding.mjs';
 
 function viewFor(role) {
   return role === 'REQUESTER' ? 'mine' : role === 'ESCALATION_MANAGER' ? 'escalations' : 'all';
@@ -129,6 +129,13 @@ export default function LiveWorkbench({ onFixture }) {
     }
   }, [displayedId]);
 
+  const appearance = brandingFor(session?.user.organization);
+  useEffect(() => {
+    if (!session) return;
+    const prior = document.title;
+    document.title = appearance.name + ' | Operations desk';
+    return () => { document.title = prior; };
+  }, [session, appearance.name]);
   const role = session?.user.role;
   const isRequester = role === 'REQUESTER';
   const canEscalate = can(role, 'ticket:escalate') && canTransition(detail?.status, 'ESCALATED');
@@ -230,8 +237,8 @@ export default function LiveWorkbench({ onFixture }) {
     .sort((a,b) => a.sla.deadline.localeCompare(b.sla.deadline))[0];
   const atRisk = tickets.filter(ticket => ticket.sla.state === 'AT_RISK').length;
   const breached = tickets.filter(ticket => ticket.sla.state === 'BREACHED').length;
-  return <main className={hasSidebar ? "workspace-main studio-workspace" : "workspace-main"}>
-    <header className="workspace-masthead"><Brand />
+  return <main style={brandingVariables(appearance)} className={hasSidebar ? "workspace-main studio-workspace" : "workspace-main"}>
+    <header className="workspace-masthead"><Brand appearance={appearance} />
       <nav className="controls" aria-label="Workbench controls">
         <button disabled={busy} onClick={onFixture}>Synthetic fixture</button>
         {session && <span className="demo-marker">Demo workspace</span>}

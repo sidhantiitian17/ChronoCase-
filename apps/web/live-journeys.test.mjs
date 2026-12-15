@@ -165,3 +165,27 @@ test('live calendar: staff can inspect regional closures and advance the frozen 
     await dialog.waitFor({ state: 'hidden' });
   } finally { await browser.close(); }
 });
+
+test('live branding uses the signed-in organization and restores the sign-in identity', { skip: !enabled }, async t => {
+  const { page, browser } = await start();
+  try {
+    const loginResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/auth/login');
+    await login(page, 'elena');
+    const signedIn = (await (await loginResponse).json()).user;
+    if (!signedIn.organization) { t.skip('This older API does not return organization branding'); return; }
+    const appearance = signedIn.organization.branding;
+    await page.waitForFunction(name=>document.title.startsWith(name), appearance.productName);
+    assert.ok((await page.locator('.workspace-masthead .brand').innerText()).includes(appearance.productName));
+    const css = await page.locator('main.workspace-main').evaluate(node => ({
+      nav: getComputedStyle(node).getPropertyValue('--brand-nav').trim(),
+      accent: getComputedStyle(node).getPropertyValue('--brand-accent').trim(),
+    }));
+    assert.deepEqual(css, { nav: appearance.primaryColor, accent: appearance.accentColor });
+    await page.getByRole('button', { name: 'Sign out of demo' }).click();
+    await page.getByRole('button', { name: 'Connect to API' }).waitFor();
+    const { branding } = await import('./app/branding.mjs');
+    await page.waitForFunction(name=>document.title.startsWith(name), branding.name);
+    assert.equal(await page.locator('main.workspace-main').evaluate(node=>
+      getComputedStyle(node).getPropertyValue('--brand-accent').trim()), branding.accent);
+  } finally { await browser.close(); }
+});
