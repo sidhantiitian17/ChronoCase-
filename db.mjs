@@ -15,6 +15,10 @@ export function openDatabase(dbPath = './chronocase.sqlite') {
     PRAGMA synchronous = NORMAL;
     PRAGMA busy_timeout = 5000;
 
+    CREATE TABLE IF NOT EXISTS blackouts (region TEXT PRIMARY KEY, start INTEGER, end INTEGER);
+    CREATE TABLE IF NOT EXISTS shifts (
+      user TEXT PRIMARY KEY, start INTEGER, end INTEGER, available INTEGER, capacity INTEGER
+    );
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY,
       user_id TEXT NOT NULL,
@@ -297,6 +301,7 @@ function hydrateTickets(db, ticketRows, user) {
     );
   }
 
+  const touches = db.prepare('SELECT COUNT(*) n FROM tickets WHERE agency=? AND tboh=?');
   return ticketRows.map((row) => ({
     id: row.id,
     tboh: row.tboh,
@@ -314,6 +319,7 @@ function hydrateTickets(db, ticketRows, user) {
     slack: row.slack,
     sla: row.sla,
     score: row.score,
+    repeatContactCount: touches.get(row.agency,row.tboh).n,
     contacts: countScopedContacts(row.contacts_json, user.role),
     lcd: row.lcd,
     checkin: row.checkin,

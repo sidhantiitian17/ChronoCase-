@@ -5,7 +5,7 @@
 > ChronoCase uses passwordless demo login (`POST /api/login` accepts a username with no password, MFA, or production SSO), binds strictly to loopback addresses (`127.0.0.1`, `::1`, or `localhost`), and operates solely on synthetic tickets, bookings, `@*.example` threads, and simulated refunds.
 
 > [!NOTE]
-> **Provenance & Disclosure:** Application and test code was generated with **Google Antigravity**, with **Codex** used for orchestration and testing. Rules and classification use **handwritten JS rules** (`domain.mjs`, `policy.mjs`) — **not** GoRules ZEN, **not** FastEmbed, and **not** production-grade authentication or infrastructure.
+> **Provenance & Disclosure:** Application and test code was generated with **Google Antigravity**, with **Codex** used for orchestration, integration and testing. Rules and classification use **handwritten JS rules** (`domain.mjs`, `policy.mjs`) — **not** GoRules ZEN, **not** FastEmbed, and **not** production-grade authentication or infrastructure.
 
 ChronoCase is a local-first travel operations workbench built on **Node.js `>=24.0.0`** (`node:http` and built-in `node:sqlite`), with zero runtime npm dependencies, `playwright` (`1.56.1`) in `devDependencies` for browser regression tests, and an included Python offline archival CLI (`archive.py`, `test_archive.py`) verified with **DuckDB `2.0.1`**.
 
@@ -36,7 +36,7 @@ On first boot with an empty database, `server.mjs` initializes `./chronocase.sql
 ```bash
 # Node.js unit & integration suites (server.test.mjs imports backend-rules.test.mjs)
 npm test
-# Runs: node --test domain.test.mjs server.test.mjs ui.test.mjs
+# Runs: node --test integration.test.mjs travel-rules.test.mjs domain.test.mjs server.test.mjs ui.test.mjs
 
 # Headless Chromium journeys (requires Playwright Chromium or CHROME_PATH)
 npm run test:browser
@@ -44,7 +44,7 @@ npm run test:browser
 
 # All Node.js suites plus browser journeys
 npm run test:all
-# Runs: node --test domain.test.mjs server.test.mjs ui.test.mjs journeys.mjs
+# Runs: node --test integration.test.mjs travel-rules.test.mjs domain.test.mjs server.test.mjs ui.test.mjs journeys.mjs
 
 # Offline DuckDB 2.0.1 Parquet archive unit & CLI tests
 python3 -m unittest test_archive.py
@@ -59,7 +59,7 @@ python3 archive.py --query archive.parquet --group-by agency,status
 CI configuration in [`.github/workflows/test.yml`](./.github/workflows/test.yml) runs `npm test` and `npm run test:browser` on push and pull requests.
 
 > [!NOTE]
-> **Local verification.** A clean installation passed 69 Node checks including five Chromium journeys, three additional refund history tests (node --test history.test.mjs), and nine Python archive tests. This evidence covers synthetic workflows only. Independent production security review, live integrations, and performance targets remain outstanding.
+> **Local verification.** The integration run passed 103 Node checks including six Chromium journeys, three additional refund history tests (node --test history.test.mjs), and nine Python archive tests. This evidence covers synthetic workflows only. Independent production security review, live integrations, and performance targets remain outstanding.
 
 ---
 
@@ -71,7 +71,7 @@ All seven accounts in `policy.mjs` (`USERS`), `public/app.js` (`DEMO_USERS`), `p
 | --- | --- | --- | --- |
 | `dxb` | `requester` | `DXB` / `UAE` | Agency-isolated state (`DXB` only), public comments only, verified booking create (`TBOH-DXB-101`, `TBOH-DXB-102`); requester `lcd`/`checkin` inputs are overridden by authoritative booking dates. Denied `GET /api/export` (`403`). |
 | `lon` | `requester` | `LON` / `UK` | Agency-isolated state (`LON` only); cannot view or act on `DXB` cases (`77419`, `88301`). Denied `GET /api/export` (`403`). |
-| `tariq` | `agent` | `null` / `UAE` | Triage, claim, assign, hold/return, pinned-CC supplier threads, transfer, escalate, refund initiation; UAE routing assigns `tariq` to queue `R104`. Denied `GET /api/export` (`403`). |
+| `tariq` | `agent` | `null` / `UAE` | Triage, claim, assign, hold/return, pinned-CC supplier threads, transfer, escalate, refund initiation; With eligible coverage, UAE routing assigns `tariq` to queue `R104`. Denied `GET /api/export` (`403`). |
 | `elena` | `agent` | `null` / `EMEA` | Full agent workflow: claims, transfers, replying to supplier threads (preserving pinned `to`/`cc`), escalations, and refund initiation. Denied `GET /api/export` (`403`). |
 | `priya` | `em` | `null` / `APAC` | Escalation Manager: default target for `escalate` and `simulate` auto-escalation (`ESCALATIONS`), **only** role allowed to `claim` escalated tickets, SLA simulation (`hours`, `holiday`, `available`). Denied `GET /api/export` (`403`). |
 | `vikram` | `lead` | `null` / `APAC` | **Read-only** across all `/api/action` mutations (`403` on all 15 action types, `400` if targeted by `assign`/`transfer`); allowed to read `/api/state`, inspect Lead Insights, and **only** role allowed to export CSV (`GET /api/export`). |
@@ -91,3 +91,12 @@ See [DEMO.md](./DEMO.md) for the 4-minute walkthrough using these accounts.
   - Plain HTTP on loopback (`http-utils.mjs`); session cookie `cc_sid` uses `HttpOnly; SameSite=Strict; Path=/; Max-Age=86400` without `Secure`. No production SSO.
   - Session tokens are SHA-256 hashed in SQLite (`sessions`, 24h TTL, revoked on `POST /api/logout`), paired with `x-csrf-token`, `checkSameOrigin`, strict CSP (`script-src 'self'`), and a 64 KB JSON body cap (`readJsonBody`).
   - No background purge/vacuum job deletes expired/revoked `sessions`, and `audit_log` lives in the same mutable local SQLite file.
+
+
+## Coverage and travel deadlines
+
+Sign in as Priya and open EM Console. Save availability, capacity and UTC shift hours for Tariq or Elena. Start is inclusive and end is exclusive. Use 22–6 for overnight coverage. Each new booking contact goes to an eligible regional agent with the lowest utilization, or to unassigned triage. Existing assignments stay in place.
+
+The regional closure field sets one supplier blackout starting now. Leave it blank to retain the current window or enter 0 to clear it. This demo uses manual calendars. The separate SLA simulation is a point-in-time calculation. The live clock uses persisted booking deadlines and closures every 30 seconds while the server is running. A breach at intake or on a tick transfers ownership to Priya. Resolved and closed tickets stay closed.
+
+Booking touches count distinct tickets for the same agency and booking, including past tickets. Contacts count visible recipients separately. A third touch raises risk even when more than four usable hours remain. The default intent selection lets the server classify a new message. Users can override it.

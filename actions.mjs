@@ -1,3 +1,4 @@
+import { roster, saveShift, blackouts } from './roster.mjs';
 import { runInTransaction } from './db.mjs';
 import {
   BOOKING_REFUND_CAP_CENTS,
@@ -51,19 +52,37 @@ function parseDeadline(value, fallback, label) {
   return new Date(Date.parse(chosen)).toISOString();
 }
 
-function getActiveAgentLoads(db) {
-  const loads = {};
-  for (const row of db
-    .prepare(
-      `SELECT owner, COUNT(*) AS c
-       FROM tickets
-       WHERE status NOT IN ('CLOSED', 'RESOLVED') AND owner IS NOT NULL
-       GROUP BY owner`
-    )
-    .all()) {
-    loads[row.owner] = Number(row.c || 0);
+function bookingHistory(db, agency, booking, id) {
+  return db.prepare('SELECT agency, tboh AS booking, CAST(id AS TEXT) AS id FROM tickets WHERE agency=? AND tboh=? AND id<>?')
+    .all(agency,booking,id);
+}
+
+function escalateBreach(db,id,metrics,at) {
+  if (!metrics.autoEM) return;
+  const changed = db.prepare(`UPDATE tickets SET status='ESCALATED', queue='ESCALATIONS', owner='priya', updated_at=?
+    WHERE id=? AND status NOT IN ('CLOSED','RESOLVED','ESCALATED')`).run(Date.parse(at),id);
+  if (!changed.changes) return;
+  appendEvent(db,id,at,`Auto-escalated to ESCALATIONS (priya) at ${metrics.slack}h slack`,'internal');
+  appendAudit(db,{user:'clock',role:'system',agency:null},at,'auto_escalate',id,{slack:metrics.slack});
+}
+
+function refreshActive(db,nowMs,rows) {
+  const at = new Date(nowMs).toISOString();
+  const update = db.prepare('UPDATE tickets SET slack=?,sla=?,score=?,reason=? WHERE id=?');
+  for (const row of rows) {
+    const history = bookingHistory(db,row.agency,row.tboh,row.id);
+    const m = evaluateTicketMetrics({...row,history,blackoutIntervals:blackouts(db,row.region),dependencies:parseJsonArray(row.dependencies_json)},nowMs);
+    if (m.slack !== row.slack || m.score !== row.score || m.sla !== row.sla) {
+      update.run(m.slack,m.sla,m.score,m.reason,row.id);
+      if (m.sla !== row.sla) appendEvent(db,row.id,at,`SLA changed to ${m.sla}`,'internal');
+    }
+    escalateBreach(db,row.id,m,at);
   }
-  return loads;
+}
+
+export function tick(db,nowMs) {
+  runInTransaction(db,()=>refreshActive(db,nowMs,
+    db.prepare("SELECT * FROM tickets WHERE status NOT IN ('RESOLVED','CLOSED')").all()));
 }
 
 function handleCreate(db, session, body, nowMs, nowIso) {
@@ -107,14 +126,16 @@ function handleCreate(db, session, body, nowMs, nowIso) {
   return runInTransaction(db, () => {
     const row = db.prepare(`SELECT COALESCE(MAX(id), 100000) + 1 AS nextId FROM tickets`).get();
     const id = Number(row.nextId);
-    const agentLoads = getActiveAgentLoads(db);
+
     const { owner, queue, routing } = routeNewCase(
-      { region: booking.region, priority, intent: cls.intent, agentLoads },
+      { region: booking.region, priority, intent: cls.intent, agents:roster(db) },
       nowMs
     );
     const metrics = evaluateTicketMetrics(
       {
-        id,
+        id, agency:booking.agency, tboh:booking.tboh,
+        blackoutIntervals:blackouts(db,booking.region),
+        history:bookingHistory(db,booking.agency,booking.tboh,id),
         lcd,
         checkin,
         priority,
@@ -175,6 +196,9 @@ function handleCreate(db, session, body, nowMs, nowIso) {
       owner,
       routingMode: routing.mode,
     });
+    escalateBreach(db,id,metrics,nowIso);
+    refreshActive(db,nowMs,db.prepare(`SELECT * FROM tickets WHERE agency=? AND tboh=? AND id<>?
+      AND status NOT IN ('CLOSED','RESOLVED')`).all(booking.agency,booking.tboh,id));
     return { status: 200, payload: { ok: true, id } };
   });
 }
@@ -185,7 +209,9 @@ function updateTicketMetricsAndTouch(db, ticket, overrides, nowMs) {
   const contacts = parseJsonArray(next.contacts_json);
   const metrics = evaluateTicketMetrics(
     {
-      id: next.id,
+      id: next.id, agency:next.agency,tboh:next.tboh,
+      blackoutIntervals:blackouts(db,next.region),
+      history:bookingHistory(db,next.agency,next.tboh,next.id),
       lcd: next.lcd,
       checkin: next.checkin,
       priority: next.priority,
@@ -587,6 +613,18 @@ export function executeAction(db, session, body, nowMs = Date.now()) {
   if (!action) return makeError(400, 'Action is required');
   const nowIso = new Date(nowMs).toISOString();
 
+  if (action === 'configure') {
+    if (session.role !== ROLES.EM) return makeError(403,'Escalation manager required');
+    return runInTransaction(db,()=>{
+      if (!saveShift(db,body,nowMs)) return makeError(400,'Invalid agent, hours or capacity');
+      const agent = roster(db).find(a=>a.user===body.user);
+      if (body.holidayHours !== undefined) {
+        refreshActive(db,nowMs,db.prepare("SELECT * FROM tickets WHERE region=? AND status NOT IN ('RESOLVED','CLOSED')").all(agent.region));
+      }
+      appendAudit(db,session,nowIso,action,null,agent);
+      return {status:200,payload:{ok:true}};
+    });
+  }
   if (action === 'create') {
     return handleCreate(db, session, body, nowMs, nowIso);
   }

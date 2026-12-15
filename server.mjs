@@ -22,7 +22,8 @@ import {
   revokeSessionByRawToken,
   streamCsvExport,
 } from './db.mjs';
-import { executeAction } from './actions.mjs';
+import { roster } from './roster.mjs';
+import { executeAction, tick } from './actions.mjs';
 import { seedDatabaseIfEmpty } from './seeder.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -100,6 +101,7 @@ export function createServer(options = {}) {
     const ctx = requireSession(req, res);
     if (!ctx) return;
     const state = getStateForUser(db, ctx.session, getNow());
+    if (ctx.session.role === ROLES.EM) state.roster = roster(db);
     sendJson(res, 200, state);
   };
 
@@ -164,6 +166,11 @@ export function createServer(options = {}) {
   });
 
   server.db = db;
+  server.tick = (at=getNow()) => tick(db,at);
+  const timer = setInterval(() => {
+    try { server.tick(); } catch (err) { console.error('SLA refresh failed',err.code); }
+  },30000).unref();
+  server.once('close',()=>clearInterval(timer));
   server.on('close', () => {
     try {
       db.close();

@@ -896,7 +896,27 @@ export function createWorkbenchController({
       buildTicketTable(escalatedOrRisk)
     ]);
 
-    return el('div', { className: 'form-stack' }, [simPanel, queuePanel]);
+    const shifts = (model.state.roster || []).map(agent => {
+      const field = (name,label,min,max) => el('label',{},[label,
+        el('input',{type:'number',name,min,max,value:agent[name],required:true})]);
+      return el('form',{id:'shift-'+agent.user,className:'inline-form shift-row',dataset:{agent:agent.user}},[
+        el('strong',{},agent.user+' · '+agent.region),
+        el('span',{className:'cell-sub'},agent.load+' assigned'),
+        el('label',{className:'checkbox-label'},[
+          el('input',{name:'available',type:'checkbox',checked:agent.available}),'Available']),
+        field('start','Start UTC',0,23),field('end','End UTC',0,24),field('capacity','Capacity',1,100000),
+        el('label',{},['Regional closure (hours)',el('input',{type:'number',name:'holidayHours',min:0,max:168,placeholder:'Unchanged'})]),
+        agent.blackoutEnd && Date.parse(agent.blackoutEnd)>Date.now()
+          ? el('span',{className:'cell-sub'},'Closed until '+formatTimestamp(agent.blackoutEnd)) : null,
+        el('button',{type:'submit',className:'btn btn-teal-solid btn-sm'},'Save coverage')
+      ]);
+    });
+    const coverage = el('section',{className:'section-block'},[
+      el('h3',{},'Agent coverage'),
+      el('p',{className:'cell-sub'},'Applies to new bookings. Use 0–24 for all day or 22–6 for an overnight shift. Closures start now and reduce available SLA hours. Enter 0 to clear.'),
+      ...shifts
+    ]);
+    return el('div', { className: 'form-stack' }, [simPanel, coverage, queuePanel]);
   }
 
   function renderLeadView(insights, tickets) {
@@ -1171,6 +1191,7 @@ export function createWorkbenchController({
       ['SLA', slaDisplay],
       ['LCD', formatTimestamp(ticket.lcd)],
       ['Check-in', formatTimestamp(ticket.checkin)],
+      ['Booking touches', String(ticket.repeatContactCount ?? 1)],
       ['Contacts', String(typeof ticket.contacts === 'number' ? ticket.contacts : (ticket.contacts?.length ?? 0))],
       ['Intent / Conf', `${normalizeUpper(ticket.intent)} (${Number(ticket.confidence ?? 0).toFixed(2)})`]
     ];
@@ -1745,6 +1766,15 @@ export function createWorkbenchController({
   function handleOutletSubmit(evt) {
     const form = evt.target;
     if (!form) return;
+    if (form.dataset?.agent) {
+      evt.preventDefault();
+      const fields = form.elements;
+      track(runAction({action:'configure',user:form.dataset.agent,available:fields.available.checked,
+        start:fields.start.valueAsNumber,end:fields.end.valueAsNumber,capacity:fields.capacity.valueAsNumber,
+        holidayHours:fields.holidayHours.value === '' ? undefined : fields.holidayHours.valueAsNumber},
+        'Coverage saved'));
+      return;
+    }
     if (form.id === 'em-simulate-form') {
       evt.preventDefault();
       const id = Number(doc.getElementById('em-sim-ticket')?.value || 0);
@@ -1889,7 +1919,7 @@ export function createWorkbenchController({
         title: doc.getElementById('create-title-input')?.value || '',
         description: doc.getElementById('create-description')?.value || '',
         priority: normalizeUpper(doc.getElementById('create-priority')?.value || 'NORMAL'),
-        intent: normalizeUpper(doc.getElementById('create-intent')?.value || 'REFUND'),
+        intent: normalizeUpper(doc.getElementById('create-intent')?.value || 'AUTO'),
         lcd: doc.getElementById('create-lcd')?.value || '',
         checkin: doc.getElementById('create-checkin')?.value || ''
       };
@@ -1928,4 +1958,9 @@ export function createWorkbenchController({
 if (typeof document !== 'undefined' && document.getElementById('app')) {
   const controller = createWorkbenchController({ doc: document });
   controller.init();
+  window.setInterval(() => {
+    const m = controller.getModel();
+    if (!document.hidden && m.state && !m.drawerOpen && !m.createOpen && m.view !== 'em' &&
+        m.view !== 'finance' && document.activeElement === document.body) controller.loadState();
+  }, 30000);
 }

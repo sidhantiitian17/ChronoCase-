@@ -3,7 +3,8 @@
  * domain.mjs integration, and CSV formula-injection protection.
  */
 
-import { assessCase, normalizeTboh, routeCase } from './domain.mjs';
+import { assess, selectAgent } from './travel-rules.mjs';
+import { calculateQscore } from './domain.mjs';
 
 const MS_PER_HOUR = 3_600_000;
 
@@ -299,25 +300,17 @@ export function evaluateTicketMetrics(ticket, nowMs, simOptions = null) {
     dependencies.push('dmc');
   }
 
-  const { domainPriority, tier } = toDomainPriorityMeta(ticket.priority);
-  const contacts = countScopedContacts(ticket.contacts ?? ticket.contacts_json);
-  const assessment = assessCase(
-    {
-      id: ticket.id,
-      lcd: ticket.lcd,
-      checkin: ticket.checkin,
-      priority: domainPriority,
-      dependencies,
-      blackoutIntervals,
-      tier,
-      contacts,
-    },
-    simNowMs
-  );
-
-  const slack = Number(assessment.slack.slackHours.toFixed(2));
-  const status = String(ticket.status || 'OPEN').toUpperCase();
-  let sla = assessment.risk.status.toUpperCase();
+  const { tier } = toDomainPriorityMeta(ticket.priority);
+  const status = ticket.status || 'OPEN';
+  const assessment = assess({
+    agency: ticket.agency, booking: ticket.tboh, history: ticket.history ?? [],
+    now: Math.round(simNowMs), lcd: Date.parse(ticket.lcd), checkin: Date.parse(ticket.checkin),
+    priority: ticket.priority, status,
+    dependencyHours: dependencies.some(d => ['finance','dmc'].includes(d.toLowerCase())) ? 2 : 0,
+    blackouts: blackoutIntervals.map(({start,end}) => [Date.parse(start),Date.parse(end)])
+  });
+  const slack = Number(assessment.slack.toFixed(2));
+  let sla = assessment.risk === 'HEALTHY' ? 'ON_TRACK' : assessment.risk;
   if (status === 'CLOSED' || status === 'RESOLVED') {
     sla = 'MET';
   } else if (status === 'ON_HOLD') {
@@ -325,7 +318,7 @@ export function evaluateTicketMetrics(ticket, nowMs, simOptions = null) {
   }
 
   const score =
-    status === 'CLOSED' || status === 'RESOLVED' ? 0 : Math.max(0, Math.round(assessment.qscore));
+    status === 'CLOSED' || status === 'RESOLVED' ? 0 : Math.max(0, Math.round(calculateQscore({slackHours:assessment.slack,tier,contacts:assessment.contacts})));
 
   const reasonParts = [];
   if (sla === 'BREACHED') reasonParts.push(`SLA breached (${slack}h slack)`);
@@ -338,73 +331,21 @@ export function evaluateTicketMetrics(ticket, nowMs, simOptions = null) {
     slack,
     sla,
     score,
-    autoEM: Boolean(assessment.risk.autoEM),
+    autoEM: assessment.escalate,
     reason: ticket.reasonOverride || reasonParts.join('; '),
   };
 }
 
-/**
- * Route a newly created case using domain.mjs normalizeTboh & routeCase,
- * applying the automatic Tariq UAE -> R104 rule.
- */
-export function routeNewCase({ region, priority, intent, agentLoads = {} }, nowMs) {
-  const { domainPriority } = toDomainPriorityMeta(priority);
-  const agentsProfile = Object.values(USERS).filter((u) => u.role === ROLES.AGENT);
-  const maxLoad = agentsProfile.reduce((m, u) => Math.max(m, Number(agentLoads[u.user] ?? 0)), 0);
-  const capacity = Math.max(1000, maxLoad + 100);
-
-  const normalizedTboh = normalizeTboh(
-    agentsProfile.map((u) => ({
-      id: u.user,
-      tboh: Number(agentLoads[u.user] ?? 0),
-      capacity,
-    })),
-    { method: 'capacity' }
-  );
-
-  const agents = agentsProfile.map((u) => {
-    const load = Number(agentLoads[u.user] ?? 0);
-    return {
-      id: u.user,
-      region: u.region,
-      available: true,
-      onShift: true,
-      skills: AGENT_SKILLS,
-      load,
-      tboh: load,
-      capacity,
-      maxTboh: capacity,
-    };
-  });
-
-  const routing = routeCase(
-    {
-      region,
-      priority: domainPriority,
-      requiredSkills: [intent],
-      now: nowMs,
-    },
-    agents,
-    { now: nowMs }
-  );
-
-  const isUae = typeof region === 'string' && region.trim().toUpperCase() === 'UAE';
-  if (isUae && routing.assignedAgentId === 'tariq') {
-    return {
-      owner: 'tariq',
-      queue: 'R104',
-      routing,
-      normalizedTboh,
-    };
-  }
-
-  const defaultQueue = intent === 'REFUND' ? 'REFUNDS' : intent === 'XML_SYNC' ? 'XML_TECH' : 'L1_OPS';
-  return {
-    owner: routing.assignedAgentId ?? null,
-    queue: defaultQueue,
-    routing,
-    normalizedTboh,
-  };
+export function routeNewCase({region,intent,agents}, nowMs) {
+  const hour = new Date(nowMs).getUTCHours();
+  const pool = agents.map(agent => ({...agent,id:agent.user,skills:AGENT_SKILLS}));
+  const owner = selectAgent(pool,{region,hour,skill:intent});
+  const selected = agents.find(agent => agent.user === owner);
+  const queue = owner === 'tariq' ? 'R104' : owner ? 'L1_OPS' : 'TRIAGE';
+  const mode = selected
+    ? `${region} · ${intent} · UTC ${selected.start}–${selected.end} · load ${selected.load}/${selected.capacity}`
+    : `No eligible agent for ${region} / ${intent} at ${hour}:00 UTC`;
+  return {owner,queue,routing:{mode}};
 }
 
 export function normalizePriority(value) {

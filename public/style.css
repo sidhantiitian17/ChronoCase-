@@ -868,3 +868,7 @@ body {
     flex-wrap: wrap;
   }
 }
+
+.shift-row { padding: 12px 0; border-top: 1px solid var(--line, #d6dadb); flex-wrap: wrap; }
+.shift-row label:not(.checkbox-label) { display: grid; gap: 4px; font-size: 12px; }
+.shift-row input[type=number] { width: 6.5rem; }
