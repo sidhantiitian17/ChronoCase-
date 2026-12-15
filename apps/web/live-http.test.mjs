@@ -20,7 +20,7 @@ test('A+D through Next proxy, Fastify and Postgres: own history, isolation, SLA,
     bookingRef: 'TBOH-774I9', title: 'Third refund: disposable test', priority: 'NORMAL',
     intent: 'REFUND::STATUS', lcd: FIXTURE.lcd, checkIn: FIXTURE.checkIn,
   });
-  assert.equal(created.id, FIXTURE.thirdContact);
+  assert.ok(Number.isSafeInteger(created.id) && created.id > 0, "capture the created ID; a bulk seed advances the sequence");
   assert.deepEqual(created.linked.map(t => t.id), FIXTURE.priors);
   assert.equal(created.sla.slackMinutes, 180);
   assert.equal(created.sla.state, 'AT_RISK');
@@ -53,4 +53,42 @@ test('C through Next proxy, Fastify and Postgres: transfer keeps envelope snapsh
   assert.deepEqual(moved.envelopes, before.envelopes);
   assert.deepEqual((await agent.detail(90213)).envelopes, before.envelopes);
   assert.deepEqual((await requester.detail(90213)).envelopes, []);
+});
+
+test('E through Next proxy, mounted engines and Postgres: examples open and export exceeds 3,000', {
+  skip: !enabled || process.env.CHRONOCASE_TEST_ENGINES !== '1',
+}, async () => {
+  const lead = await actor('vikram'), requester = await actor('dxb');
+  const health = await lead.health();
+  assert.ok(['fastembed','hash-ngram'].includes(health.embedder.name));
+  const report = await lead.themes({ limit: 8 });
+  assert.ok(report.themes.length > 0 && report.total > 0);
+  const example = report.themes.flatMap(t=>t.examples)[0];
+  assert.ok(example, 'report has a real ticket example');
+  assert.equal((await lead.detail(example.id)).id, example.id);
+  const csv = await lead.exportCsv();
+  const lines = (await csv.text()).trimEnd().split(/\r?\n/);
+  assert.match(lines[0], /^id,booking_ref,agency_code,/);
+  const idRows = lines.slice(1).filter(line => /^\d+,/.test(line));
+  assert.ok(idRows.length >= 55_000, 'synthetic export row count: '+idRows.length);
+  console.log('Synthetic CSV ticket rows:', idRows.length, 'similarity:', health.embedder.name);
+  await assert.rejects(requester.exportCsv(), { status: 403 });
+});
+
+test('B through Next proxy, Fastify and Postgres: urgent regional routing, shift-aware owner, assign/unassign', {skip:!enabled}, async () => {
+  const requester = await actor('dxb'), agent = await actor('elena');
+  const created = await requester.create({ bookingRef:'TBOH-66001', title:'Urgent routing fixture', priority:'URGENT', intent:'AMENDMENT::DATE_CHANGE' });
+  const routed = await agent.detail(created.id);
+  assert.equal(routed.queue,'MEA_OPS');
+  assert.ok(routed.assignee);
+  const roster = (await agent.agents()).items;
+  assert.ok(roster.some(a => a.id === routed.assignee.id && a.region === 'MEA' && a.onShift));
+  assert.match(routed.routing.reason,/\bMEA\b/);
+  assert.match(routed.routing.reason,/URGENT/);
+  assert.match(routed.routing.reason,/on shift/i);
+  const noOwner = await agent.assign(routed.id,{assigneeId:null,expectedVersion:routed.version});
+  assert.equal(noOwner.assignee,null);
+  const assigned = await agent.assign(routed.id,{assigneeId:routed.assignee.id,expectedVersion:noOwner.version});
+  assert.equal(assigned.assignee.id,routed.assignee.id);
+  assert.ok(assigned.timeline.some(e=>e.type==='UNASSIGNED'));
 });

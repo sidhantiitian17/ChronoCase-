@@ -45,6 +45,9 @@ export const SlaInfo = z.object({
   slackMinutes: z.number().int().nullable(),
   qscore: z.number(),
   deadline: iso.nullable(),
+  // H_holiday: minutes of the window on closed regional days or simulated desk outages, and why.
+  holidayMinutes: z.number().int().optional(),
+  closures: z.array(z.object({ name: z.string(), start: iso, end: iso, minutes: z.number().int() })).optional(),
 });
 
 export const PersonRef = z.object({ id: z.string(), name: z.string() });
@@ -154,5 +157,24 @@ export const TicketQuery = z.object({
   view: z.enum(TICKET_VIEWS).default('queue'),
   queue: z.enum(QUEUES).optional(),
   status: z.enum(STATUSES).optional(),
+  intent: z.string().regex(/^[A-Z_]+(::[A-Z_]+)?$/).optional(), // L1 (REFUND) or L1::L2
   bookingRef: z.string().optional(),
 });
+
+// Demo Simulation drawer (deck: simulated availability/holidays). Works only while the API clock is frozen.
+export const SweepResult = z.object({ checked: z.number().int(), slaChanged: z.array(z.number().int()), autoEscalated: z.array(z.number().int()) });
+export const DeskOutage = z.object({ id: z.string(), region: z.enum(REGIONS), name: z.string(), start: iso, end: iso });
+export const SimState = z.object({
+  now: iso,
+  frozen: z.boolean(),
+  outages: z.array(DeskOutage),
+  calendars: z.record(z.string(), z.object({
+    name: z.string(), offsetMinutes: z.number().int(), weekendDays: z.array(z.number().int()),
+    holidays: z.array(z.object({ date: z.string(), name: z.string(), provisional: z.boolean().optional() })),
+  })),
+  sweep: SweepResult.optional(),
+});
+export const SimClockInput = z.object({ now: iso.optional(), advanceMinutes: z.number().int().min(-10080).max(10080).optional() })
+  .refine(v => (v.now === undefined) !== (v.advanceMinutes === undefined), 'give exactly one of now or advanceMinutes');
+export const SimOutageInput = z.object({ region: z.enum(REGIONS), name: z.string().min(1).max(120), start: iso, end: iso })
+  .refine(v => Date.parse(v.end) > Date.parse(v.start), 'end must be after start');

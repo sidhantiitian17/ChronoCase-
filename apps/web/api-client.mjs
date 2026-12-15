@@ -1,5 +1,5 @@
 import { API, ErrorBody, LoginInput, LoginOutput, CreateTicketInput, TicketList,
-  TicketDetail, TicketQuery, EscalateInput, TransferInput, AssignInput, AgentList, IntentInput } from '@chronocase/shared';
+  TicketDetail, TicketQuery, EscalateInput, TransferInput, AssignInput, AgentList, IntentInput, ENGINE_API, EngineHealth, ThemesQuery, ThemesReport, ExportQuery, SuggestIntentInput, IntentSuggestion, Digest } from '@chronocase/shared';
 
 export class ApiError extends Error {
   constructor(message, status, code) {
@@ -39,9 +39,33 @@ export function apiClient({ token, transport = fetch } = {}) {
     return parsed.data;
   }
 
+  async function exportCsv(filters = {}) {
+    const route = ENGINE_API.exportTickets;
+    const query = new URLSearchParams(ExportQuery.parse(filters));
+    const response = await transport(route.path + (query.size ? '?' + query : ''), {
+      method: route.method, cache: 'no-store', redirect: 'error', headers: {
+        Accept: 'text/csv', ...(token ? { Authorization: 'Bearer ' + token } : {}),
+      },
+    });
+    if (!response.ok) {
+      const error = ErrorBody.safeParse(await response.json().catch(() => null));
+      throw new ApiError(error.success ? error.data.error.message : 'CSV export is unavailable.', response.status,
+        error.success ? error.data.error.code : 'INVALID_RESPONSE');
+    }
+    if (!/^text\/csv(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) {
+      throw new ApiError('The server did not return a CSV export.', response.status, 'INVALID_RESPONSE');
+    }
+    return response;
+  }
+
   return {
+    exportCsv,
+    health: () => request(ENGINE_API.engineHealth, EngineHealth),
+    themes: (query = {}) => request(ENGINE_API.themes, ThemesReport, { query: ThemesQuery.parse(query) }),
+    suggestIntent: body => request(ENGINE_API.suggestIntent, IntentSuggestion, { body: SuggestIntentInput.parse(body) }),
+    digest: id => request(ENGINE_API.digest, Digest, { id }),
     login: email => request(API.login, LoginOutput, { body: LoginInput.parse({ email }) }),
-    list: view => request(API.listTickets, TicketList, { query: TicketQuery.parse({ view }) }),
+    list: (view, filters = {}) => request(API.listTickets, TicketList, { query: TicketQuery.parse({ ...filters, view }) }),
     detail: id => request(API.getTicket, TicketDetail, { id }),
     create: body => request(API.createTicket, TicketDetail, { body: CreateTicketInput.parse(body) }),
     escalate: (id, reason) => request(API.escalate, TicketDetail, { id, body: EscalateInput.parse({ reason }) }),

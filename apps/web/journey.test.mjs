@@ -104,3 +104,42 @@ test('live frontend reads the shared schema and escalates through the HTTP contr
     assert.equal(await page.getByRole('button', { name: 'Connect to API' }).count(), 1);
   } finally { await browser.close(); }
 });
+
+test('lead insights open the exact linked ticket in the mocked live HTTP contract', async () => {
+  const { FIXTURE } = await import('@chronocase/shared');
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    const ticket = { id: 90213, bookingRef: 'TBOH-90213', bookingCaseId: 'synthetic-case',
+      agency: { id: 'lon', code: 'LON', name: 'London fixture' }, title: 'Exact insights sample',
+      status: 'OPEN', queue: 'EU_OPS', priority: 'NORMAL', assignee: null,
+      intent: { code: 'TECH_ISSUE::XML_SYNC', source: 'SELECTED', confidence: null },
+      sla: {state:'HEALTHY',slackMinutes:null,qscore:0,deadline:null}, repeatCount:1, version:1,
+      createdAt:FIXTURE.now, updatedAt:FIXTURE.now, description:'', checkIn:null,lcd:null,routing:null,
+      linked:[],timeline:[],comments:[],envelopes:[] };
+    await page.route('**/api/**', async route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/api/auth/login') return route.fulfill({ json: {
+        token:'fixture-token', user:{ id:'lead', email:FIXTURE.users.vikram, name:'Vikram', role:'LEAD', region:null, agency:null },
+      }});
+      if (path === '/api/engines/health') return route.fulfill({ json:{
+        embedder:{name:'hash-ngram',model:'synthetic-fallback',fallbackReason:'fixture'},bands:{auto:0.82,suggest:0.65},linkWindowDays:14,
+      }});
+      if (path === '/api/insights/themes') return route.fulfill({ json:{
+        weekStart:FIXTURE.now, weekEnd:FIXTURE.checkIn, backend:'fixture', total:42,
+        themes:[{key:'xml',label:'XML LCD follow-up',intent:'TECH_ISSUE::XML_SYNC',family:'TECH_ISSUE',
+          terms:['lcd'],count:42,lastWeek:15,wow:180,trend:'UP',bug:null,
+          examples:[{id:ticket.id,title:ticket.title,bookingRef:ticket.bookingRef,createdAt:FIXTURE.now}] }],
+      }});
+      if (path === '/api/tickets/90213') return route.fulfill({ json:ticket });
+      throw new Error('Unexpected route: '+path);
+    });
+    await page.goto(process.env.DEMO_URL ?? 'http://127.0.0.1:3101');
+    await page.getByRole('button',{name:'Live API'}).click();
+    await page.getByLabel('Demo account').selectOption('vikram');
+    await page.getByRole('button',{name:'Connect to API'}).click();
+    await page.getByText('(fallback, not FastEmbed)',{exact:false}).waitFor();
+    await page.getByRole('button',{name:/#90213.*Exact insights sample/}).click();
+    await page.getByRole('complementary',{name:'Live ticket detail'}).getByRole('heading',{name:'Exact insights sample'}).waitFor();
+  } finally { await browser.close(); }
+});

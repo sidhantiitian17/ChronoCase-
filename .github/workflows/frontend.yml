@@ -1,0 +1,38 @@
+name: ChronoCase frontend
+on:
+  push:
+    branches: ['dot/frontend']
+    paths: ['apps/web/**', 'packages/shared/**', '.github/workflows/frontend.yml']
+  pull_request:
+    paths: ['apps/web/**', 'packages/shared/**', '.github/workflows/frontend.yml']
+permissions:
+  contents: read
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+      - run: npx playwright install --with-deps chromium
+      - name: Browser fixture and intercepted HTTP checks
+        run: |
+          npm start -- --hostname 127.0.0.1 --port 3101 > /tmp/chronocase-frontend.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 20); do
+            if curl --fail --silent http://127.0.0.1:3101/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:3101/ >/dev/null
+          npm run test:browser

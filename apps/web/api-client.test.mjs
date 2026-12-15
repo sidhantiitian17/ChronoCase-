@@ -28,3 +28,13 @@ test('rejects malformed live responses and respects a typed 404', async () => {
   const denied = apiClient({ transport: async () => Response.json({ error: { code: 'NOT_FOUND', message: 'Not found' } }, { status: 404 }) });
   await assert.rejects(denied.detail(77419), { status: 404, code: 'NOT_FOUND' });
 });
+
+test('lead CSV adapter uses the declared filters and rejects non-CSV payloads', async () => {
+  const response = await apiClient({ transport: async (url, init) => {
+    assert.equal(url, '/api/export/tickets.csv?status=OPEN');
+    assert.equal(init.headers.Accept, 'text/csv');
+    return new Response('id,title\n1,Fixture\n', { headers: { 'Content-Type': 'text/csv; charset=utf-8' } });
+  } }).exportCsv({ status:'OPEN', agency:'ignored-by-shared-contract' });
+  assert.match(await response.text(), /1,Fixture/);
+  await assert.rejects(apiClient({ transport: async () => Response.json({ items: [] }) }).exportCsv(), { code: 'INVALID_RESPONSE' });
+});

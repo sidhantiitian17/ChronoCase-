@@ -2,6 +2,7 @@
 import { useState, useRef } from 'react';
 import { FIXTURE, INTENTS, QUEUES, can, canTransition } from '@chronocase/shared';
 import { apiClient } from '../api-client.mjs';
+import Insights from './insights.jsx';
 
 function viewFor(role) {
   return role === 'REQUESTER' ? 'mine' : role === 'ESCALATION_MANAGER' ? 'escalations' : 'all';
@@ -19,6 +20,12 @@ export default function LiveWorkbench({ onFixture }) {
   const [targetQueue, setTargetQueue] = useState('');
   const [targetAssignee, setTargetAssignee] = useState('');
   const [targetIntent, setTargetIntent] = useState('');
+  const [suggestion, setSuggestion] = useState(null);
+  const [digest, setDigest] = useState(null);
+  const [showInsights, setShowInsights] = useState(false);
+  const [queueFilters, setQueueFilters] = useState({ view:'', queue:'', intent:'' });
+  const applied = useRef({});
+  const [total, setTotal] = useState(0);
   const [draft, setDraft] = useState({ bookingRef: '', title: '', description: '', lcd: '', checkIn: '', intent: '' });
   const selected = useRef(null);
   const running = useRef(false);
@@ -30,15 +37,18 @@ export default function LiveWorkbench({ onFixture }) {
     setError('');
     try { await work(); }
     catch (e) {
-      if (e.status === 401) { setSession(null); setTickets([]); setDetail(null); selected.current = null; }
+      if (e.status === 401) { setSession(null); setTickets([]); setDetail(null); setShowInsights(false); selected.current = null; }
       setError(e.message || 'The live request failed.');
     } finally { running.current = false; setBusy(false); }
   }
 
   async function refresh(current) {
     const api = apiClient(current);
-    const list = await api.list(viewFor(current.user.role));
+    const filters = current.user.role === 'REQUESTER' ? {} : applied.current;
+    const { view, ...query } = filters;
+    const list = await api.list(view ?? viewFor(current.user.role), query);
     setTickets(list.items);
+    setTotal(list.total);
     return api;
   }
 
@@ -59,6 +69,20 @@ export default function LiveWorkbench({ onFixture }) {
       await refresh(session);
     });
   };
+
+  function openDetail(id) {
+    run(async () => {
+      setDetail(null);
+      setDigest(null);
+      selected.current = null;
+      const found = await apiClient(session).detail(id);
+      selected.current = found.id;
+      setDetail(found);
+      setTargetQueue(found.queue);
+      setTargetAssignee(found.assignee?.id ?? '');
+      setTargetIntent(found.intent.code);
+    });
+  }
 
   function perform(action) {
     run(async () => {
@@ -84,11 +108,15 @@ export default function LiveWorkbench({ onFixture }) {
     });
   }
 
+  if (session && showInsights && can(role,'report:read')) return <Insights session={session}
+    onBack={() => setShowInsights(false)} onTicket={id => { setShowInsights(false); openDetail(id); }} />;
+
   return <main>
     <header><div className="brand"><span className="mark" aria-hidden="true">C</span>ChronoCase</div>
       <nav className="controls" aria-label="Workbench controls">
         <button disabled={busy} onClick={onFixture}>Synthetic fixture</button>
-        {session && <button disabled={busy} onClick={() => { setSession(null); setTickets([]); setDetail(null); selected.current = null; setError(''); }}>Sign out of demo</button>}
+        {can(role,'report:read') && <button disabled={busy} onClick={() => setShowInsights(true)}>Insights</button>}
+        {session && <button disabled={busy} onClick={() => { setSession(null); setTickets([]); setDetail(null); setShowInsights(false); selected.current = null; setError(''); }}>Sign out of demo</button>}
       </nav>
     </header>
     <section className="intro">
@@ -124,10 +152,18 @@ export default function LiveWorkbench({ onFixture }) {
         <label>Intent<select value={draft.intent} onChange={e => setDraft({ ...draft, intent: e.target.value })}>
           <option value="">Suggest intent</option>{INTENTS.map(intent => <option key={intent}>{intent}</option>)}
         </select></label>
-        <label>Title<input required value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} maxLength={200}/></label>
-        <label>Description<textarea value={draft.description} onChange={e => setDraft({ ...draft, description: e.target.value })} maxLength={5000}/></label>
+        <label>Title<input required value={draft.title} onChange={e => { setSuggestion(null); setDraft({ ...draft, title: e.target.value }); }} maxLength={200}/></label>
+        <label>Description<textarea value={draft.description} onChange={e => { setSuggestion(null); setDraft({ ...draft, description: e.target.value }); }} maxLength={5000}/></label>
         <label>Check-in (local time)<input type="datetime-local" value={draft.checkIn} onChange={e => setDraft({ ...draft, checkIn: e.target.value })}/></label>
         <label>Cancellation deadline (local time)<input type="datetime-local" value={draft.lcd} onChange={e => setDraft({ ...draft, lcd: e.target.value })}/></label>
+        <button type="button" disabled={busy || !draft.title.trim()} onClick={() => run(async () => {
+          setSuggestion(await apiClient(session).suggestIntent({ title: draft.title, description: draft.description }));
+        })}>Get intent hint</button>
+        {suggestion && <div className="intent-hint" role="status"><strong>{suggestion.code}</strong>
+          <small>{suggestion.method.toLowerCase()} · confidence {Math.round(suggestion.confidence * 100)}%</small>
+          <p>{suggestion.explanation}</p>
+          <button type="button" disabled={busy} onClick={() => setDraft({ ...draft, intent: suggestion.code })}>Use suggested intent</button>
+        </div>}
         <button className="primary" disabled={busy}>Create ticket</button>
       </form>}
       <div className="split">
@@ -136,17 +172,32 @@ export default function LiveWorkbench({ onFixture }) {
             const api = await refresh(session);
             if (selected.current != null) setDetail(await api.detail(selected.current));
           })}>Refresh</button></div>
+          {!isRequester && <form className="queue-filters controls" onSubmit={event => {
+            event.preventDefault();
+            run(async () => {
+              applied.current = Object.fromEntries(Object.entries(queueFilters).filter(([,value])=>value));
+              setDetail(null);
+              selected.current=null;
+              await refresh(session);
+            });
+          }}>
+            <label>View <select value={queueFilters.view} onChange={e=>setQueueFilters({...queueFilters,view:e.target.value})}>
+              <option value="">Default</option><option value="queue">Unassigned queue</option><option value="mine">My queue</option>
+              <option value="escalations">Escalations</option><option value="all">All tickets</option>
+            </select></label>
+            <label>Region queue <select value={queueFilters.queue} onChange={e=>setQueueFilters({...queueFilters,queue:e.target.value})}>
+              <option value="">All regions</option><option value="MEA_OPS">MEA Ops</option><option value="EU_OPS">EU Ops</option>
+            </select></label>
+            <label>Filter by intent <select value={queueFilters.intent} onChange={e=>setQueueFilters({...queueFilters,intent:e.target.value})}>
+              <option value="">All intents</option>{[...new Set(INTENTS.map(i=>i.split('::')[0])),...INTENTS].map(i=><option key={i}>{i}</option>)}
+            </select></label>
+            <button disabled={busy}>Apply filters</button>
+          </form>}
           {busy && <p role="status" className="notice">Loading live data…</p>}
+          {!busy && total > tickets.length && <p className="notice">Showing {tickets.length} of {total} tickets. Narrow the queue with filters.</p>}
           {!tickets.length && !busy ? <p className="notice">No tickets in this queue.</p> : <table><thead><tr><th>Ticket</th><th>Booking</th><th>Status</th></tr></thead>
             <tbody>{tickets.map(ticket => <tr key={ticket.id}>
-              <td><button className="ticket" aria-pressed={ticket.id === selected.current} disabled={busy} onClick={() => run(async () => {
-                setDetail(null); selected.current = null;
-                const found = await apiClient(session).detail(ticket.id);
-                selected.current = found.id; setDetail(found);
-                setTargetQueue(found.queue);
-                setTargetAssignee(found.assignee?.id ?? '');
-                setTargetIntent(found.intent.code);
-              })}><strong>{ticket.title}</strong><span>#{ticket.id} · {ticket.agency.code}</span></button></td>
+              <td><button className="ticket" aria-pressed={ticket.id === selected.current} disabled={busy} onClick={() => openDetail(ticket.id)}><strong>{ticket.title}</strong><span>#{ticket.id} · {ticket.agency.code}</span></button></td>
               <td className="mono">{ticket.bookingRef}</td><td><span className="status">{display(ticket.status)}</span></td>
             </tr>)}</tbody></table>}
         </section>
@@ -159,7 +210,12 @@ export default function LiveWorkbench({ onFixture }) {
           </p>
           {detail.routing && <p>Routing: {detail.routing.ruleId} · {detail.routing.reason}</p>}
           <h3>Linked contacts</h3>
-          {detail.linked.length ? <ul>{detail.linked.map(t => <li key={t.id}>#{t.id} · {t.title}</li>)}</ul> : <p>No linked contacts.</p>}
+          {detail.linked.length ? <ul>{detail.linked.map(t => <li key={t.id}><button disabled={busy} onClick={() => openDetail(t.id)}>#{t.id} · {t.title}</button></li>)}</ul> : <p>No linked contacts.</p>}
+          {!isRequester && <section className="operations" aria-label="Linked-history digest">
+            <h3>Case digest</h3>
+            <button disabled={busy} onClick={() => run(async () => { setDigest(await apiClient(session).digest(detail.id)); })}>Load case digest</button>
+            {digest?.ticketId === detail.id && <ul>{digest.bullets.map((line,index) => <li key={index}>{line}</li>)}</ul>}
+          </section>}
           <h3>Timeline</h3>
           {detail.timeline.length ? <ul aria-live="polite">{detail.timeline.map(e => <li key={e.id}>{e.message}</li>)}</ul> : <p>No events yet.</p>}
           {detail.comments.length > 0 && <section><h3>Comments</h3><ul>{detail.comments.map(c => <li key={c.id}>{c.internal ? 'Internal: ' : ''}{c.body}</li>)}</ul></section>}
