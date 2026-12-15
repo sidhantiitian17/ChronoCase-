@@ -65,6 +65,14 @@ test('bulk seed + themes: XML LCD hold race is the top theme, +180% week over we
   assert.ok(race.wow >= 100, `wow ${race.wow}`);
   assert.equal(race.examples.length, 3);
   await ctx.call('tariq', 'GET', '/api/insights/themes', { status: 403 });
+
+  // A repeat view is served from the cache and matches; moving a ticket out of the window rebuilds it.
+  const again = await ctx.call('vikram', 'GET', '/api/insights/themes', { status: 200, schema: ThemesReport });
+  assert.deepEqual(again.body, t.body);
+  const exampleId = race.examples[0].id ?? race.examples[0].ticketId ?? race.examples[0];
+  await ctx.prisma.ticket.update({ where: { id: Number(exampleId) }, data: { createdAt: new Date('2020-01-01T00:00:00Z') } });
+  const after = await ctx.call('vikram', 'GET', '/api/insights/themes', { status: 200, schema: ThemesReport });
+  assert.equal(after.body.total, t.body.total - 1, 'the cached report was rebuilt after the change');
 });
 
 test('export streams every row to the lead, uncapped, in constant memory', async () => {
@@ -88,4 +96,22 @@ test('export streams every row to the lead, uncapped, in constant memory', async
   assert.equal(bad.statusCode, 400);
   const agent = await ctx.call('tariq', 'GET', '/api/export/tickets.csv', { status: 403 });
   assert.equal(agent.body.error.code, 'FORBIDDEN');
+});
+
+test('bulk seed stays inside one organisation and never replaces another tenant\'s rows', async () => {
+  const p = ctx.prisma;
+  const acme = await p.organization.create({ data: { id: 'org_acme_test', slug: 'acme-test', name: 'Acme Travel (test)' } });
+  await p.agency.create({ data: { id: 'agency_acme_test', organizationId: acme.id, code: 'DXB', name: 'Acme Dubai', region: 'MEA', tier: 'GOLD' } });
+  await p.user.create({ data: { id: 'user_acme_agent', organizationId: acme.id, email: 'agent@acme.test', name: 'Acme Agent', role: 'AGENT', region: 'MEA', shiftStart: 0, shiftEnd: 24, skills: [] } });
+
+  await seedBulk({ org: 'tbo', count: 3_000, now: new Date(FIXTURE.now), log: () => {} });
+  const [{ foreign }] = await p.$queryRawUnsafe(`SELECT COUNT(*)::int AS foreign FROM "Ticket" t
+      JOIN "Agency" a ON a.id = t."agencyId" LEFT JOIN "User" u ON u.id = t."assigneeId"
+     WHERE t.id >= 200001 AND (a."organizationId" <> 'org_tbo' OR u."organizationId" <> 'org_tbo')`);
+  assert.equal(foreign, 0, 'bulk tickets use only the tbo org\'s agencies and agents');
+
+  await assert.rejects(seedBulk({ org: 'acme-test', count: 10, log: () => {} }), /another organisation/);
+  await assert.rejects(seedBulk({ org: 'no-such-org', count: 10, log: () => {} }), /No organisation/);
+  const [{ n }] = await p.$queryRawUnsafe(`SELECT COUNT(*)::int AS n FROM "Ticket" WHERE id >= 200001`);
+  assert.equal(n, 3_000, 'a refused run leaves the existing bulk rows in place');
 });
