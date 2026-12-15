@@ -2,7 +2,7 @@
 import Fastify from 'fastify';
 import { randomBytes } from 'node:crypto';
 import {
-  LoginInput, CreateTicketInput, TicketQuery, AssignInput, StatusInput, EscalateInput, IntentInput,
+  LoginInput, CreateTicketInput, TicketQuery, AssignInput, StatusInput, EscalateInput, TransferInput, DependenciesInput, IntentInput,
   CommentInput, OpenEnvelopeInput, EnvelopeMessageInput, can, canTransition, GENERIC_TARGETS, normalizeBookingRef,
 } from '@chronocase/shared';
 import { HttpError, badRequest, unauthorized, forbidden, notFound, conflict } from './errors.mjs';
@@ -133,6 +133,11 @@ export async function buildApp({ prisma, clock, jwtSecret = 'dev-only-secret', w
     const intent = body.intent
       ? { code: body.intent, source: 'SELECTED', confidence: null }
       : { ...suggestIntent(`${body.title} ${body.description}`), source: 'SUGGESTED' };
+    // Finance is a workflow step, not a login role: a refund starts with Finance sign-off pending.
+    // Requesters never set internal dependency flags; staff may set them explicitly.
+    const staff = user.role !== 'REQUESTER';
+    const financePending = (staff && body.financePending) || intent.code.startsWith('REFUND::');
+    const dmcPending = staff ? body.dmcPending : false;
     const now = clock();
     const route = await routeTicket({ prisma, now, agency, priority: body.priority });
 
@@ -146,7 +151,7 @@ export async function buildApp({ prisma, clock, jwtSecret = 'dev-only-secret', w
       });
       const priors = bookingCase.tickets.map(t => t.id);
       const repeatCount = priors.length + 1;
-      const draft = { priority: body.priority, financePending: body.financePending, dmcPending: body.dmcPending };
+      const draft = { priority: body.priority, financePending, dmcPending };
       const sla = computeSla({ now, bookingCase, ticket: draft, tier: agency.tier, repeatCount });
       const ticket = await tx.ticket.create({
         data: {
@@ -154,7 +159,7 @@ export async function buildApp({ prisma, clock, jwtSecret = 'dev-only-secret', w
           title: body.title, description: body.description, priority: body.priority,
           status: route.assigneeId ? 'OPEN' : 'NEW', queue: route.queue, assigneeId: route.assigneeId,
           intent: intent.code, intentSource: intent.source, intentConfidence: intent.confidence,
-          financePending: body.financePending, dmcPending: body.dmcPending, ...sla,
+          financePending, dmcPending, ...sla,
           routingRuleId: route.ruleId, routingAuditReason: route.reason, createdAt: now, updatedAt: now,
         },
       });
@@ -226,6 +231,59 @@ export async function buildApp({ prisma, clock, jwtSecret = 'dev-only-secret', w
       await event(tx, ticket, target
         ? { type: 'ASSIGNED', actorId: user.id, message: from ? `Reassigned from ${from} to ${target.name}` : `Assigned to ${target.name}`, payload: { assigneeId: target.id } }
         : { type: 'UNASSIGNED', actorId: user.id, message: `Unassigned from ${from}` });
+    });
+    return respond(prisma, user, id);
+  });
+
+  app.post('/api/tickets/:id/transfer', async req => {
+    const user = await currentUser(req);
+    const id = ticketId(req.params.id);
+    const ticket = await visibleTicket(prisma, user, id, TICKET_INCLUDE);
+    require(user, 'ticket:assign');
+    const { queue, assigneeId, reason, expectedVersion } = parse(TransferInput, req.body);
+    if (expectedVersion != null && expectedVersion !== ticket.version) throw conflict('The ticket changed since you loaded it');
+    if (['RESOLVED', 'CLOSED'].includes(ticket.status)) throw conflict(`Cannot transfer a ${ticket.status} ticket`);
+    if (queue === ticket.queue && (assigneeId ?? null) === (ticket.assigneeId ?? null)) throw conflict('The ticket is already there');
+    let target = null;
+    if (assigneeId) {
+      target = await prisma.user.findUnique({ where: { id: assigneeId } });
+      if (!target || !STAFF_ROLES.includes(target.role)) throw badRequest('assigneeId: must be an agent or escalation manager');
+    }
+    // Envelope participants are deliberately untouched: recipients survive transfer (deck invariant 1).
+    await prisma.$transaction(async tx => {
+      await bump(tx, ticket, { queue, assigneeId: target?.id ?? null });
+      const who = [ticket.assignee?.name, target?.name];
+      const parts = [`Transferred from ${ticket.queue} to ${queue}`];
+      if (who[0] !== who[1]) parts.push(who[1] ? `${who[0] ? `${who[0]} -> ` : ''}${who[1]}` : `unassigned from ${who[0]}`);
+      await event(tx, ticket, { type: 'TRANSFERRED', actorId: user.id, message: parts.join(', ') + (reason ? `: ${reason}` : ''),
+        payload: { fromQueue: ticket.queue, toQueue: queue, fromAssigneeId: ticket.assigneeId, toAssigneeId: target?.id ?? null } });
+    });
+    return respond(prisma, user, id);
+  });
+
+  app.post('/api/tickets/:id/dependencies', async req => {
+    const user = await currentUser(req);
+    const id = ticketId(req.params.id);
+    const ticket = await visibleTicket(prisma, user, id, TICKET_INCLUDE);
+    require(user, 'ticket:status');
+    const input = parse(DependenciesInput, req.body);
+    if (input.expectedVersion != null && input.expectedVersion !== ticket.version) throw conflict('The ticket changed since you loaded it');
+    const financePending = input.financePending ?? ticket.financePending;
+    const dmcPending = input.dmcPending ?? ticket.dmcPending;
+    if (financePending === ticket.financePending && dmcPending === ticket.dmcPending) return respond(prisma, user, id);
+    const sla = computeSla({ now: clock(), bookingCase: ticket.bookingCase, ticket: { priority: ticket.priority, financePending, dmcPending },
+      tier: ticket.agency.tier, repeatCount: ticket.bookingCase.repeatCount });
+    await prisma.$transaction(async tx => {
+      await bump(tx, ticket, { financePending, dmcPending, ...sla });
+      const flag = (name, v) => `${name} ${v ? 'pending' : 'cleared'}`;
+      const changes = [];
+      if (financePending !== ticket.financePending) changes.push(flag('Finance', financePending));
+      if (dmcPending !== ticket.dmcPending) changes.push(flag('DMC', dmcPending));
+      await event(tx, ticket, { type: 'DEPENDENCY_CHANGED', actorId: user.id, message: `${changes.join(', ')}; slack now ${sla.slackMinutes} min (${sla.slaState})`,
+        payload: { financePending, dmcPending, slackMinutes: sla.slackMinutes } });
+      if (sla.slaState !== ticket.slaState) {
+        await event(tx, ticket, { type: 'SLA_CHANGED', message: `SLA ${ticket.slaState} -> ${sla.slaState}`, payload: { from: ticket.slaState, to: sla.slaState } });
+      }
     });
     return respond(prisma, user, id);
   });

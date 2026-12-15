@@ -49,6 +49,7 @@ export function detail(ticket, viewer, now) {
     description: ticket.description,
     checkIn: iso(ticket.bookingCase.checkIn),
     lcd: iso(ticket.bookingCase.lcd),
+    dependencies: staff ? { financePending: ticket.financePending, dmcPending: ticket.dmcPending } : null,
     routing: staff && ticket.routingRuleId ? { ruleId: ticket.routingRuleId, reason: ticket.routingAuditReason ?? '' } : null,
     linked: ticket.bookingCase.tickets
       .filter(t => t.id !== ticket.id)

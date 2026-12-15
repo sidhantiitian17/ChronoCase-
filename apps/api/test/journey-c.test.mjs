@@ -42,3 +42,18 @@ test('requesters cannot open side conversations', async () => {
   await h.call('lon', 'POST', '/api/tickets/88110/envelopes', { status: 403,
     body: { kind: 'AGENCY', subject: 'x', to: ['a@b.co'], body: 'x' } });
 });
+
+test('transfer moves the queue and owner but never the side-conversation recipients', async () => {
+  const start = await h.call('elena', 'GET', '/api/tickets/90213', { status: 200, schema: TicketDetail });
+  const before = start.body.envelopes.map(e => e.participants);
+  const omar = await h.prisma.user.findUnique({ where: { email: 'omar.agent@tbo.com' } });
+  const moved = await h.call('elena', 'POST', '/api/tickets/90213/transfer', { status: 200, schema: TicketDetail,
+    body: { queue: 'MEA_OPS', assigneeId: omar.id, reason: 'Supplier desk is in Dubai', expectedVersion: start.body.version } });
+  assert.equal(moved.body.queue, 'MEA_OPS');
+  assert.equal(moved.body.assignee.name, 'Omar Haddad');
+  assert.deepEqual(moved.body.envelopes.map(e => e.participants), before);
+  const ev = moved.body.timeline.findLast(e => e.type === 'TRANSFERRED');
+  assert.match(ev.message, /^Transferred from EU_OPS to MEA_OPS, Elena Rossi -> Omar Haddad: Supplier desk is in Dubai$/);
+  await h.call('elena', 'POST', '/api/tickets/90213/transfer', { status: 409, body: { queue: 'EU_OPS', expectedVersion: start.body.version } });
+  await h.call('lon', 'POST', '/api/tickets/90213/transfer', { status: 403, body: { queue: 'EU_OPS' } });
+});

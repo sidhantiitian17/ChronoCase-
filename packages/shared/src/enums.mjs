@@ -35,6 +35,8 @@ export const EVENT_TYPES = /** @type {const} */ ([
   'STATUS_CHANGED',
   'ASSIGNED',
   'UNASSIGNED',
+  'TRANSFERRED',
+  'DEPENDENCY_CHANGED',
   'ESCALATED',
   'CLAIMED',
   'INTENT_CHANGED',

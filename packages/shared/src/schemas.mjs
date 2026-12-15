@@ -105,6 +105,7 @@ export const TicketDetail = TicketSummary.extend({
   description: z.string(),
   checkIn: iso.nullable(),
   lcd: iso.nullable(),
+  dependencies: z.object({ financePending: z.boolean(), dmcPending: z.boolean() }).nullable(), // staff only
   routing: z.object({ ruleId: z.string(), reason: z.string() }).nullable(), // staff only, null for requesters
   linked: z.array(z.object({ id: z.number().int(), title: z.string(), status: z.enum(STATUSES), createdAt: iso })),
   timeline: z.array(TimelineEntry), // requesters get PUBLIC entries only
@@ -115,6 +116,20 @@ export const TicketDetail = TicketSummary.extend({
 export const TicketList = z.object({ items: z.array(TicketSummary), total: z.number().int() });
 
 export const AssignInput = z.object({ assigneeId: z.string().nullable(), expectedVersion: z.number().int().optional() });
+// Transfer moves the ticket to another queue, optionally to a named agent (null leaves it unassigned there).
+// Side-conversation participants never change on transfer.
+export const TransferInput = z.object({
+  queue: z.enum(QUEUES),
+  assigneeId: z.string().nullable().optional(),
+  reason: z.string().max(500).optional(),
+  expectedVersion: z.number().int().optional(),
+});
+// Workflow dependencies that reserve slack (2h each per the deck). Staff only; requesters never set these.
+export const DependenciesInput = z.object({
+  financePending: z.boolean().optional(),
+  dmcPending: z.boolean().optional(),
+  expectedVersion: z.number().int().optional(),
+}).refine(v => v.financePending !== undefined || v.dmcPending !== undefined, 'financePending or dmcPending is required');
 export const StatusInput = z.object({ to: z.enum(STATUSES), expectedVersion: z.number().int().optional() });
 export const EscalateInput = z.object({ reason: z.string().max(500).optional() });
 export const IntentInput = z.object({ intent: z.enum(INTENTS) });

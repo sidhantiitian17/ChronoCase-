@@ -20,7 +20,7 @@ test('A+D end to end', async t => {
   await t.test('third contact with an OCR typo links to both priors and is at risk', async () => {
     const { body } = await h.call('dxb', 'POST', '/api/tickets', { status: 201, schema: TicketDetail, body: {
       bookingRef: 'TBOH-774I9', title: 'Third contact on outstanding refund', description: 'Customer still waiting for the refund.',
-      priority: 'NORMAL', intent: 'REFUND::STATUS', lcd: FIXTURE.lcd, checkIn: FIXTURE.checkIn, financePending: true } });
+      priority: 'NORMAL', intent: 'REFUND::STATUS', lcd: FIXTURE.lcd, checkIn: FIXTURE.checkIn } });
     created = body;
     assert.equal(body.id, FIXTURE.thirdContact);
     assert.equal(body.bookingRef, FIXTURE.bookingRef);
@@ -30,6 +30,7 @@ test('A+D end to end', async t => {
     assert.equal(body.sla.state, FIXTURE.expectedSla);
     assert.equal(body.intent.source, 'SELECTED');
     assert.equal(body.routing, null, 'requesters never see routing reasons');
+    assert.equal(body.dependencies, null, 'requesters never see internal workflow flags');
     assert.ok(body.timeline.every(e => e.visibility === 'PUBLIC'));
     assert.ok(body.timeline.some(e => e.type === 'LINKED'));
   });
