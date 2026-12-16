@@ -21,7 +21,9 @@ const securityHeaders = [
 export default {
   // gzip buffered live events through the Next rewrite. Compress other traffic at the edge, not here.
   compress: false,
-  async headers() { return [{ source: "/:path*", headers: securityHeaders }]; },
+  async headers() { return [{ source: "/:path*", headers: securityHeaders }, { source: "/supplier/:path*", headers: [
+    { key: "Cache-Control", value: "private, no-store" }, { key: "X-Robots-Tag", value: "noindex, nofollow" },
+  ] }]; },
   transpilePackages: ['@chronocase/shared'],
   turbopack: { root: fileURLToPath(new URL('../..', import.meta.url)) },
   async rewrites() {

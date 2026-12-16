@@ -127,3 +127,82 @@ test('extras: only Lead can list webhooks; no outbound test delivery', suite, ()
   await mutate(page, 'GET', /^\/api\/webhooks$/, () => page.getByRole('button', { name: 'Webhooks', exact: true }).click());
   await page.getByRole('region', { name: 'Webhooks', exact: true }).getByText('No webhooks configured.').waitFor();
 }));
+
+test('conversation intent: requester cannot suggest, staff apply a rule-backed change and see its timeline', suite, () => run(async page => {
+  const ref = 'TBOH-68291';
+  const title = 'Browser conversation follow-up';
+  const button = 'Suggest intent from conversation';
+  await login(page, 'dxb');
+  await page.getByLabel('Booking reference', { exact: true }).fill(ref);
+  await page.getByLabel('Title', { exact: true }).fill(title);
+  await page.getByLabel('Intent', { exact: true }).selectOption('REFUND::STATUS');
+  await mutate(page, 'POST', /^\/api\/tickets$/, () => page.getByRole('button', { name: 'Create ticket' }).click());
+  const requester = await openTicket(page, ref, title);
+  assert.equal(await requester.getByRole('button', { name: button }).count(), 0);
+  await requester.getByLabel('Comment', { exact: true }).fill('The guest name is misspelled on the voucher. Please amend the guest name and correct the spelling.');
+  await mutate(page, 'POST', /^\/api\/tickets\/\d+\/comments$/, () => requester.getByRole('button', { name: 'Save comment' }).click());
+  await login(page, 'elena');
+  const staff = await openTicket(page, ref, title);
+  const suggestion = '**/api/tickets/*/intent-suggestion';
+  await page.route(suggestion, async route => {
+    await staff.getByText('Checking the conversation…', { exact: true }).waitFor();
+    await route.fulfill({ status: 503, json: { error: { code: 'UNAVAILABLE', message: 'Test service unavailable' } } });
+  });
+  await staff.getByRole('button', { name: button }).click();
+  await staff.getByText('Test service unavailable', { exact: true }).waitFor();
+  await page.unroute(suggestion);
+  const res = await mutate(page, 'GET', /\/intent-suggestion$/, () => staff.getByRole('button', { name: button }).click());
+  const result = await res.json();
+  assert.equal(result.changed, true);
+  assert.equal(result.code, 'AMENDMENT::NAME_CHANGE');
+  await mutate(page, 'POST', /\/intent$/, () => staff.getByRole('button', { name: 'Use this intent' }).click());
+  await staff.getByText(/Intent changed from REFUND::STATUS to AMENDMENT::NAME_CHANGE/).waitFor();
+  const stable = await openTicket(page, 'TBOH-90213', 'Room type mismatch, supplier contacted');
+  await mutate(page, 'GET', /\/intent-suggestion$/, () => stable.getByRole('button', { name: button }).click());
+  await stable.getByText('The current intent still fits', { exact: true }).waitFor();
+  assert.equal(await stable.getByRole('button', { name: 'Use this intent' }).count(), 0);
+}));
+
+test('supplier portal: opens one thread, preserves recipients, replies when enabled and rejects bad links', suite, () => run(async page => {
+  await login(page, 'elena');
+  const staff = await openTicket(page, 'TBOH-90213', 'Room type mismatch, supplier contacted');
+  const envelope = staff.locator('.envelope').filter({ hasText: 'SUPPLIER' });
+  const links = await mutate(page, 'POST', /\/supplier-links$/, () => envelope.getByRole('button', { name: 'Get supplier reply links' }).click());
+  const created = (await links.json()).links;
+  assert.ok(created.length >= 2);
+  const launch = envelope.getByRole('link', { name: created[0].role + ': ' + created[0].email, exact: true });
+  const href = await launch.getAttribute('href');
+  assert.equal(href, created[0].path);
+  const guest = await page.context().browser().newPage({ timezoneId: 'UTC' });
+  const origin = new URL(page.url()).origin;
+  await guest.goto(origin + href);
+  const recipients = guest.getByRole('region', { name: 'Recipients', exact: true });
+  for (const recipient of created) await recipients.getByText(recipient.role + ': ' + recipient.email, { exact: true }).waitFor();
+  const send = guest.getByRole('button', { name: 'Send reply', exact: true });
+  if (process.env.SUPPLIER_PORTAL_REPLIES === '1') {
+    const body = 'Synthetic supplier portal reply';
+    await guest.getByLabel('Your reply', { exact: true }).fill(body);
+    const [reply] = await Promise.all([
+      guest.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/messages')),
+      send.click(),
+    ]);
+    assert.equal(reply.status(), 201);
+    await guest.getByText('Reply sent.', { exact: true }).waitFor();
+    await staff.getByRole('button', { name: 'Reload details', exact: true }).click();
+    await envelope.getByRole('listitem').filter({ hasText: body }).waitFor();
+  } else {
+    await guest.getByText('This conversation is read-only.', { exact: true }).waitFor();
+    assert.equal(await send.count(), 0);
+  }
+  await guest.route('**/api/supplier/threads/*', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), canReply: false } });
+  });
+  await guest.reload();
+  await guest.getByText('This conversation is read-only.', { exact: true }).waitFor();
+  assert.equal(await send.count(), 0);
+  await guest.unroute('**/api/supplier/threads/*');
+  await guest.goto(origin + '/supplier/invalid');
+  await guest.getByRole('heading', { name: 'This link is not valid or has expired' }).waitFor();
+  assert.equal(await guest.getByRole('region', { name: 'Recipients', exact: true }).count(), 0);
+}));

@@ -89,6 +89,8 @@ D comes straight after A because it uses the ticket A creates.
 
 **Say:** "This ticket has already moved once, from the Middle East desk to Europe, and the supplier thread came along untouched. Elena has it open now. When the ticket moves to the Middle East team, the supplier conversation moves with it. The recipients stay exactly the same, and every message keeps a record of who it went to. The agency thread is separate, and internal notes never reach either one. Nothing here sends real email."
 
+**Optional 20-second beat (local demo, replies enabled):** In the supplier conversation, click **Get supplier reply links** and open the participant link. Point to the unchanged **Pinned recipients**, send a short demo-only reply, then return to the agent’s ticket and click **Reload details** to show the new message. Hosted judging does not exercise public replies. Never record the token or share a live participant link in slides.
+
 ### 3:25 · E · themes for the lead, and the full export (Problems 5 and 6)
 
 **Do:**
