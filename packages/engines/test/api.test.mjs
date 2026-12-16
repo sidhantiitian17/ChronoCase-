@@ -49,6 +49,12 @@ test('intent re-suggestion reads the conversation, staff only, internal notes le
   assert.equal(after.body.sources.comments, 1);
   assert.equal(after.body.code, 'AMENDMENT::NAME_CHANGE');
   assert.equal(after.body.changed, after.body.current !== 'AMENDMENT::NAME_CHANGE');
+  // A supplier thread about an upgrade is the fix being worked, not the agency's ask: not read.
+  await ctx.call('tariq', 'POST', `/api/tickets/${id}/envelopes`, { status: 200, body: { kind: 'SUPPLIER',
+    subject: 'Room', to: ['desk@example.invalid'], body: 'Please confirm the room upgrade and the late checkout for the guest' } });
+  const withSupplier = await ctx.call('tariq', 'GET', `/api/tickets/${id}/intent-suggestion`, { status: 200 });
+  assert.equal(withSupplier.body.sources.envelopeMessages, 0);
+  assert.equal(withSupplier.body.code, 'AMENDMENT::NAME_CHANGE');
   await ctx.call('dxb', 'GET', `/api/tickets/${id}/intent-suggestion`, { status: 403 });
   await ctx.call('lon', 'GET', `/api/tickets/${id}/intent-suggestion`, { status: 403 });
   await ctx.call('tariq', 'GET', '/api/tickets/999999/intent-suggestion', { status: 404 });

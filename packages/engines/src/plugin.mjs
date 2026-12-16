@@ -115,19 +115,22 @@ export async function registerEngines(app, { prisma, clock = () => new Date(), j
   }));
 
   // Re-suggest intent once the conversation has moved on: title, description, then the newest
-  // requester-visible comments and side-conversation messages (staff only, agency-scoped).
+  // requester-visible comments and agency side-conversation messages (staff only, agency-scoped).
+  // Supplier threads are left out: they discuss the fix with the hotel, not what the agency asked for.
+  // A change is proposed only on keyword-rule evidence; a nearest-example guess alone never
+  // overrides the intent a person already set.
   app.get('/api/tickets/:id/intent-suggestion', wrap(async req => {
     const user = await currentUser(req);
     staff(user);
     const t = await ticketFor(user, req.params.id);
     const [comments, messages] = await Promise.all([
       prisma.ticketComment.findMany({ where: { ticketId: t.id, internal: false }, orderBy: { createdAt: 'desc' }, take: 10, select: { body: true } }),
-      prisma.envelopeMessage.findMany({ where: { envelope: { ticketId: t.id } }, orderBy: { createdAt: 'desc' }, take: 10, select: { body: true } }),
+      prisma.envelopeMessage.findMany({ where: { envelope: { ticketId: t.id, kind: 'AGENCY' } }, orderBy: { createdAt: 'desc' }, take: 10, select: { body: true } }),
     ]);
     const conversation = [...comments, ...messages].map(m => m.body).join('. ');
     const text = `${t.title}. ${t.description}. ${conversation}`.slice(0, 5000);
     const r = await classifyIntent(text);
-    return { ticketId: t.id, current: t.intent, ...r, changed: r.code !== t.intent,
+    return { ticketId: t.id, current: t.intent, ...r, changed: r.code !== t.intent && r.method !== 'PROTOTYPE',
       sources: { comments: comments.length, envelopeMessages: messages.length } };
   }));
 
