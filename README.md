@@ -84,6 +84,12 @@ Open the [hosted judging demo](https://chronocase-g14.vercel.app/) and choose **
 
 For exact clicks, see the [spoken demo script](docs/DEMO-SCRIPT.md) and the [frontend walkthrough](apps/web/README.md#ui-walkthrough).
 
+Actual screenshots from the public synthetic deployment:
+
+- [Live queue and SLA bands](docs/img/chronocase-judge-queue.jpg)
+- [Booking history, routing and timeline](docs/img/chronocase-judge-case.jpg)
+- [Weekly Insights and CSV export](docs/img/chronocase-judge-insights.jpg)
+
 ## Problems 1–6: what's built
 
 | # | Problem | What ChronoCase does | Where |
