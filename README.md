@@ -10,8 +10,8 @@ Linkage, intent, routing reasons, side conversations, escalation, insights and u
 built in, with no paid add-ons.
 
 > [!IMPORTANT]
-> **Demo build.** Sign-in is passwordless and meant for loopback only, all data is synthetic, and no
-> real email is sent. See [Assumptions](#assumptions) and [docs/PRODUCT.md](docs/PRODUCT.md) for what a
+> **Demo build.** Sign-in is passwordless, all data is synthetic, and no real email is sent.
+> Use the hosted demo only for judging; never enter real customer or booking data. See [Assumptions](#assumptions) and [docs/PRODUCT.md](docs/PRODUCT.md) for what a
 > production rollout adds.
 
 ---
@@ -72,6 +72,23 @@ To time the app on 55K tickets, start it with `./scripts/setup.sh --bulk` and ru
 is in [docs/DEMO-SCRIPT.md](docs/DEMO-SCRIPT.md).
 
 ---
+
+## Screens and judge preview
+
+Open the [hosted judging demo](https://chronocase-g14.vercel.app/) and choose **Live API** before signing in. It uses a shared synthetic database, so ticket state can differ from the recording. Regional calendars can be viewed there, but clock and outage changes are disabled. For a repeatable recording or any destructive tests, use a fresh local seed instead.
+
+- **Operations queue:** filter by booking reference, see deadlines and SLA bands, and page through matching tickets.
+- **Ticket detail:** follow linked contacts, review routing and ownership, and inspect the escalation timeline.
+- **Side conversations:** see separate supplier and agency threads and the supplier recipients retained after transfer.
+- **Insights:** open the theme’s example tickets, compare weekly counts, and export the matching records as CSV.
+
+For exact clicks, see the [spoken demo script](docs/DEMO-SCRIPT.md) and the [frontend walkthrough](apps/web/README.md#ui-walkthrough).
+
+Actual screenshots from the public synthetic deployment:
+
+- [Live queue and SLA bands](docs/img/chronocase-judge-queue.jpg)
+- [Booking history, routing and timeline](docs/img/chronocase-judge-case.jpg)
+- [Weekly Insights and CSV export](docs/img/chronocase-judge-insights.jpg)
 
 ## Problems 1–6: what's built
 
@@ -196,8 +213,8 @@ priced a specific cloud, so that figure is for the reader's own hosting quote. Z
 |---|---|
 | **Claude Code (Claude Opus)** | Architecture with the team. Backend API, shared contract, routing and SLA rules, the engines package (resolver, intent, themes, export, archive), tests, CI, secret scanning, the QA review and these docs. |
 | **Google Antigravity, Codex** | The first Node + SQLite prototype (now only in git history). |
-| **ChatGPT (Dot)** | Frontend implementation (`apps/web`), browser and HTTP test authoring, and the demo runbook. |
-| **Playwright / Chromium** | Browser tests and screenshot capture. |
+| **ChatGPT (Dot)** | Frontend implementation (`apps/web`), interaction design, browser and live HTTP test authoring, and the demo runbook. |
+| **Playwright CLI / Chromium** | Browser test execution, including fixture checks and the live journeys against seeded PostgreSQL. |
 
 Every AI-written change went through the same tests and secret scan as hand-written code. No
 benchmark or savings figure here is claimed without a measurement on the synthetic data.
