@@ -28,7 +28,8 @@ API process with no API key. You don't need to do anything for it:
 - **CPU cost:** ticket embeddings use up to 96 tokens and small inference batches. Repeated identical
   input reuses its vector in a bounded, in-memory cache; edited text gets a new vector. Analytics
   still counts each ticket separately. Theme reports cached during warm-up do not carry over to
-  FastEmbed once it is ready.
+  FastEmbed once it is ready. At API boot, the recent report window is warmed in the background
+  (up to 4,096 tickets) while hash mode remains usable. The model is reported ready once this is done.
 - **Ahead of time:** `npm run model:download` in this folder fetches the model and checks it loads.
   `HF_ENDPOINT` points it at a mirror.
 - **Offline or in tests:** `CHRONOCASE_EMBEDDER=hash` forces the fallback.

@@ -159,7 +159,7 @@ const status = { state: 'idle', since: null };
 const fallback = reason => Object.assign(createHashEmbedder(), { fallbackReason: reason });
 
 /** Serve hash immediately with either a cached or a missing model, then promote atomically. */
-export function getEmbedder() {
+export function getEmbedder({ prepare } = {}) {
   if (shared) return shared;
   if (process.env.CHRONOCASE_EMBEDDER === 'hash') {
     Object.assign(status, { state: 'forced', since: new Date().toISOString() });
@@ -169,8 +169,20 @@ export function getEmbedder() {
   const interim = fallback(`FastEmbed model is ${state}; using the hashed n-gram fallback until it is ready`);
   const initial = shared = Promise.resolve(interim);
   Object.assign(status, { state, since: new Date().toISOString() });
-  createFastEmbedder({ timeoutMs: 0 }).then(fast => {
+  createFastEmbedder({ timeoutMs: 0 }).then(async fast => {
     if (shared !== initial) return;
+    if (fast && prepare) {
+      const loading = Promise.resolve(fallback('FastEmbed is warming recent ticket vectors; using the hashed n-gram fallback until it is ready'));
+      shared = loading;
+      Object.assign(status, { state: 'loading', since: new Date().toISOString() });
+      try { await prepare(fast); } catch (error) {
+        if (shared !== loading) return;
+        Object.assign(status, { state: 'failed', since: new Date().toISOString() });
+        shared = Promise.resolve(fallback('FastEmbed could not warm recent ticket vectors; using the hashed n-gram fallback'));
+        return;
+      }
+      if (shared !== loading) return;
+    }
     Object.assign(status, { state: fast ? 'ready' : 'failed', since: new Date().toISOString() });
     shared = Promise.resolve(fast || fallback(`FastEmbed model unavailable: ${createFastEmbedder.lastError}`));
   });

@@ -1,13 +1,14 @@
-import { getEmbedder } from '@chronocase/engines';
+import { getEmbedder, warmRecentThemeVectors } from '@chronocase/engines';
 import { PrismaClient } from '@prisma/client';
 import { buildApp } from './app.mjs';
 import { makeClock } from './clock.mjs';
 
 const env = process.env;
 const prisma = new PrismaClient();
+const clock = makeClock(env.CLOCK_NOW);
 const app = await buildApp({
   prisma,
-  clock: makeClock(env.CLOCK_NOW),
+  clock,
   jwtSecret: process.env.JWT_SECRET, // required: buildApp refuses to start without it
   webOrigin: env.WEB_ORIGIN ?? 'http://localhost:3000', // comma separated list of browser origins
   hsts: env.HSTS === '1', // only when served over HTTPS
@@ -33,7 +34,16 @@ const runSweep = () => {
   sweeping = app.sweep().catch(err => app.log.error({ err }, 'SLA sweep failed')).finally(() => { sweeping = null; });
   return sweeping;
 };
-void getEmbedder(); // warm asynchronously; the API uses the labelled hash fallback in the meantime
+void getEmbedder({ prepare: async embedder => {
+  const started = Date.now();
+  try {
+    const tickets = await warmRecentThemeVectors(prisma, clock(), embedder);
+    app.log.info({ tickets, durationMs: Date.now() - started }, 'FastEmbed recent ticket vectors ready');
+  } catch (err) {
+    app.log.error({ err }, 'FastEmbed recent ticket warm-up failed');
+    throw err;
+  }
+} }); // asynchronous; hash stays available through startup
 await runSweep();
 const timer = setInterval(runSweep, SWEEP_MS);
 timer.unref();

@@ -28,3 +28,16 @@ test('a valid explicit reference on create looks up only same-agency exact match
   assert.equal(queries[1].where.agencyId, 'dxb');
   assert.ok(queries[1].where.OR[0].createdAt.gte);
 });
+
+test('startup warms a bounded default report window with the same ticket text as Insights', async () => {
+  const { warmRecentThemeVectors } = await import('./insights.mjs');
+  const now = new Date('2026-12-17T08:00:29Z');
+  let query, inputs;
+  const prisma = { ticket: { findMany: async q => { query = q; return [{ title: 'A refund', description: 'Still waiting' }]; } } };
+  const count = await warmRecentThemeVectors(prisma, now, { embed: async texts => { inputs = texts; } });
+  assert.equal(count, 1);
+  assert.equal(query.take, 4096);
+  assert.equal(query.where.createdAt.lte.toISOString(), '2026-12-17T08:00:00.000Z');
+  assert.equal(query.where.createdAt.gt.toISOString(), '2026-12-03T08:00:00.000Z');
+  assert.deepEqual(inputs, ['A refund. Still waiting']);
+});

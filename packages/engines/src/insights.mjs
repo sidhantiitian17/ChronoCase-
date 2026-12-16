@@ -84,6 +84,23 @@ export function suggestBug(themeTerms, bugs = DEFAULT_BUGS) {
 }
 
 /**
+ * Warm the default 14-day report window before the semantic backend takes live
+ * traffic. This is bounded independently of the underlying dataset. It never
+ * drops records from the report, so a larger window can still compute misses.
+ */
+export async function warmRecentThemeVectors(prisma, now, embedder) {
+  const end = new Date(Math.floor(new Date(now).getTime() / 60_000) * 60_000);
+  const rows = await prisma.ticket.findMany({
+    where: { createdAt: { gt: new Date(end.getTime() - 14 * DAY_MS), lte: end } },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: 4096,
+    select: { title: true, description: true },
+  });
+  if (rows.length) await embedder.embed(rows.map(contactText));
+  return rows.length;
+}
+
+/**
  * Top themes for the week ending at `now`.
  * tickets: { id, title, description, intentCode, createdAt, agencyId?, bookingRef?, status? }
  * Returns { weekStart, weekEnd, backend, total, themes: [{ key, label, intent, terms, count, lastWeek, wow, trend, examples, bug }] }
