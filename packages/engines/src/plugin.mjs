@@ -30,10 +30,11 @@ function parse(schema, value) {
 }
 
 /** Prior tickets as resolver candidates: one agency, created inside the link window (or on the same reference). */
-export async function loadCandidates(prisma, { agencyId, now, bookingRef }) {
+export async function loadCandidates(prisma, { agencyId, now, bookingRef, exactOnly = false }) {
   const since = new Date(new Date(now).getTime() - LINK_WINDOW_DAYS * DAY_MS);
   const rows = await prisma.ticket.findMany({
-    where: { agencyId, OR: [{ createdAt: { gte: since } }, ...(bookingRef ? [{ bookingCase: { bookingRef } }] : [])] },
+    where: { agencyId, ...(exactOnly && bookingRef ? { bookingCase: { bookingRef } }
+      : { OR: [{ createdAt: { gte: since } }, ...(bookingRef ? [{ bookingCase: { bookingRef } }] : [])] }) },
     select: { id: true, agencyId: true, bookingCaseId: true, title: true, description: true, intent: true, status: true, createdAt: true,
       bookingCase: { select: { bookingRef: true } } },
     orderBy: { id: 'asc' },
@@ -47,9 +48,13 @@ export async function loadCandidates(prisma, { agencyId, now, bookingRef }) {
  * EXACT_REF -> use that case; AUTO_SIMILAR -> provisional link into that case (write a LINKED event with
  * { linkType, score, provisional: true }); NEW -> upsert a case on the given reference as today.
  */
-export async function resolveForCreate(prisma, { agencyId, bookingRef, title, description, intentCode, now }) {
+export async function resolveForCreate(prisma, { agencyId, bookingRef, title, description, intentCode, now, suggestions = true }) {
   const ref = normalizeBookingRef(bookingRef) ?? normalizeBookingRef(`${title} ${description}`);
-  const candidates = await loadCandidates(prisma, { agencyId, now, bookingRef: ref });
+  // Conflicting explicit references can only be suggestions. Ticket creation does
+  // not consume suggestions, so skip semantic scoring of other bookings there.
+  const candidates = ref && !suggestions
+    ? await loadCandidates(prisma, { agencyId, now, bookingRef: ref, exactOnly: true })
+    : await loadCandidates(prisma, { agencyId, now, bookingRef: ref });
   return resolveContact({ agencyId, bookingRef: ref ?? bookingRef, title, description, intentCode, createdAt: now }, candidates, { now });
 }
 
@@ -94,8 +99,10 @@ export async function registerEngines(app, { prisma, clock = () => new Date(), j
 
   app.get('/api/engines/health', wrap(async req => {
     await currentUser(req);
-    const e = await getEmbedder();
-    return { embedder: { name: e.name, model: e.model, fallbackReason: e.fallbackReason ?? null, state: embedderStatus().state }, bands: e.bands, linkWindowDays: LINK_WINDOW_DAYS };
+    const selected = getEmbedder();
+    const { state } = embedderStatus();
+    const e = await selected;
+    return { embedder: { name: e.name, model: e.model, fallbackReason: e.fallbackReason ?? null, state }, bands: e.bands, linkWindowDays: LINK_WINDOW_DAYS };
   }));
 
   app.post('/api/intent/suggest', wrap(async req => {
@@ -118,7 +125,7 @@ export async function registerEngines(app, { prisma, clock = () => new Date(), j
       const own = await prisma.agency.findFirst({ where: { id: agencyId, ...(user.organizationId && { organizationId: user.organizationId }) } });
       if (!own) fail(400, 'BAD_REQUEST', 'agencyId: unknown agency');
     }
-    return resolveForCreate(prisma, { agencyId, bookingRef: body.bookingRef, title: body.title, description: body.description,
+    return resolveForCreate(prisma, { agencyId, suggestions: true, bookingRef: body.bookingRef, title: body.title, description: body.description,
       intentCode: body.intent, now: clock() });
   }));
 
@@ -168,7 +175,8 @@ export async function registerEngines(app, { prisma, clock = () => new Date(), j
       ...(user.organizationId && { agency: { organizationId: user.organizationId } }) };
     // The version changes whenever a ticket in the window is added, removed or edited.
     const v = await prisma.ticket.aggregate({ where, _count: { _all: true }, _max: { updatedAt: true } });
-    const key = [user.organizationId ?? '-', end.toISOString(), q.limit ?? '-'].join('|');
+    const embedder = await getEmbedder();
+    const key = [user.organizationId ?? '-', end.toISOString(), q.limit ?? '-', embedder.name].join('|');
     const version = `${v._count._all}|${v._max.updatedAt?.toISOString() ?? '-'}`;
     return themesCache.get(key, version, async () => {
       const rows = await prisma.ticket.findMany({
@@ -176,7 +184,7 @@ export async function registerEngines(app, { prisma, clock = () => new Date(), j
         select: { id: true, title: true, description: true, intent: true, createdAt: true, bookingCase: { select: { bookingRef: true } } },
       });
       return themes(rows.map(r => ({ id: r.id, title: r.title, description: r.description, intentCode: r.intent,
-        createdAt: r.createdAt.toISOString(), bookingRef: r.bookingCase.bookingRef })), { now: end, limit: q.limit });
+        createdAt: r.createdAt.toISOString(), bookingRef: r.bookingCase.bookingRef })), { now: end, limit: q.limit, embedder });
     });
   }));
 

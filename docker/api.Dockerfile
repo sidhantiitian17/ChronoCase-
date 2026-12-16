@@ -4,6 +4,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-cert
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
+ENV ONNXRUNTIME_NODE_INSTALL_CUDA=skip
 
 # Install workspace packages in dependency order using each package's lockfile.
 COPY packages/shared/package.json packages/shared/package-lock.json ./packages/shared/

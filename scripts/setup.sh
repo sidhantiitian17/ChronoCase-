@@ -75,6 +75,7 @@ EOF
 fi
 set -a; . ./apps/api/.env; set +a
 
+export ONNXRUNTIME_NODE_INSTALL_CUDA="${ONNXRUNTIME_NODE_INSTALL_CUDA:-skip}"
 say "Installing dependencies"
 for dir in packages/shared packages/engines apps/api apps/web; do
   [ -f "$dir/package.json" ] || continue

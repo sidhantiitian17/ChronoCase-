@@ -85,14 +85,16 @@ export const fastembedCacheDir = () => process.env.FASTEMBED_CACHE_DIR || `${pro
 /** True when the bge-small ONNX files are already on disk, so loading needs no network. */
 export function fastembedModelCached(cacheDir = fastembedCacheDir()) {
   const dir = join(cacheDir, FASTEMBED_REPO.replace('/', '_'));
-  return ['model_optimized.onnx', 'tokenizer.json', 'config.json'].every(f => existsSync(join(dir, f)));
+  return ['model_optimized.onnx', 'tokenizer.json', 'tokenizer_config.json', 'config.json', 'special_tokens_map.json'].every(f => existsSync(join(dir, f)));
 }
 
 /** FastEmbed bge-small. Resolves to null when the model cannot be loaded (timeoutMs 0 waits as long as it takes). */
 export async function createFastEmbedder({ cacheDir, timeoutMs = 60_000, showDownloadProgress = false } = {}) {
   try {
     const { EmbeddingModel, FlagEmbedding } = await import('fastembed');
-    const init = FlagEmbedding.init({ model: EmbeddingModel.BGESmallENV15, cacheDir: cacheDir || fastembedCacheDir(), showDownloadProgress });
+    // FastEmbed pads every input to maxLength. Short support contacts do not need 512 padded tokens.
+    const init = FlagEmbedding.init({ model: EmbeddingModel.BGESmallENV15, maxLength: 96,
+      cacheDir: cacheDir || fastembedCacheDir(), showDownloadProgress });
     const model = timeoutMs > 0
       ? await Promise.race([init, new Promise((_, reject) => setTimeout(() => reject(new Error('fastembed init timeout')), timeoutMs).unref())])
       : await init;
@@ -101,11 +103,15 @@ export async function createFastEmbedder({ cacheDir, timeoutMs = 60_000, showDow
       model: 'BAAI/bge-small-en-v1.5 (ONNX)',
       dim: 384,
       bands: { auto: LINK_AUTO_MIN, suggest: LINK_SUGGEST_MIN },
-      async embed(texts) {
+      embed: cacheEmbeddings(async texts => {
         const out = [];
-        for await (const batch of model.embed(texts, 64)) for (const vec of batch) out.push(normalize(vec));
+        for await (const batch of model.embed(texts, 16)) {
+          for (const vec of batch) out.push(normalize(vec));
+          // Yield between inference batches so active HTTP requests can make progress.
+          await new Promise(resolve => setImmediate(resolve));
+        }
         return out;
-      },
+      }),
     };
     await embedder.embed(['warm up']); // fails here, not mid-request, if the model files are broken
     return embedder;
@@ -115,43 +121,60 @@ export async function createFastEmbedder({ cacheDir, timeoutMs = 60_000, showDow
   }
 }
 
+// One bounded cache per loaded model. Exact input keys preserve every ticket's
+// weight in analytics and automatically miss when a title or description changes.
+export function cacheEmbeddings(compute, max = 8192) {
+  const entries = new Map();
+  let pending = Promise.resolve();
+  return texts => {
+    // Serialize native runs to avoid multiplying ONNX CPU and memory use.
+    const run = pending.then(async () => {
+      const found = new Map();
+      const misses = [];
+      for (const key of new Set(texts)) {
+        if (entries.has(key)) {
+          const value = entries.get(key);
+          entries.delete(key);
+          entries.set(key, value);
+          found.set(key, value);
+        } else misses.push(key);
+      }
+      if (misses.length) {
+        const vectors = await compute(misses);
+        misses.forEach((key, i) => {
+          found.set(key, vectors[i]);
+          entries.set(key, vectors[i]);
+          if (entries.size > max) entries.delete(entries.keys().next().value);
+        });
+      }
+      return texts.map(key => found.get(key));
+    });
+    pending = run.catch(() => {});
+    return run;
+  };
+}
+
 let shared;
 const status = { state: 'idle', since: null };
 const fallback = reason => Object.assign(createHashEmbedder(), { fallbackReason: reason });
 
-/**
- * The process-wide embedder, chosen without blocking a request on a download:
- *  - CHRONOCASE_EMBEDDER=hash forces the labelled fallback (tests, offline demos).
- *  - Model already on disk: FastEmbed loads straight away.
- *  - Model missing: the labelled fallback answers at once while FastEmbed downloads in the
- *    background (from HF_ENDPOINT, default huggingface.co); requests switch to FastEmbed as soon as
- *    it is ready. `npm run model:download` fetches it ahead of time.
- * Each request awaits one embedder and uses it for both sides of a comparison, so the switch is safe.
- */
+/** Serve hash immediately with either a cached or a missing model, then promote atomically. */
 export function getEmbedder() {
   if (shared) return shared;
   if (process.env.CHRONOCASE_EMBEDDER === 'hash') {
     Object.assign(status, { state: 'forced', since: new Date().toISOString() });
     return (shared = Promise.resolve(fallback('forced by CHRONOCASE_EMBEDDER=hash')));
   }
-  if (fastembedModelCached()) {
-    Object.assign(status, { state: 'loading', since: new Date().toISOString() });
-    return (shared = (async () => {
-      const fast = await createFastEmbedder();
-      Object.assign(status, { state: fast ? 'ready' : 'failed', since: new Date().toISOString() });
-      return fast || fallback(`FastEmbed model failed to load: ${createFastEmbedder.lastError}`);
-    })());
-  }
-  const interim = fallback('FastEmbed model is downloading; using the hashed n-gram fallback until it is ready');
-  shared = Promise.resolve(interim);
-  Object.assign(status, { state: 'downloading', since: new Date().toISOString() });
+  const state = fastembedModelCached() ? 'loading' : 'downloading';
+  const interim = fallback(`FastEmbed model is ${state}; using the hashed n-gram fallback until it is ready`);
+  const initial = shared = Promise.resolve(interim);
+  Object.assign(status, { state, since: new Date().toISOString() });
   createFastEmbedder({ timeoutMs: 0 }).then(fast => {
-    if (status.state !== 'downloading') return; // replaced meanwhile (test hook)
+    if (shared !== initial) return;
     Object.assign(status, { state: fast ? 'ready' : 'failed', since: new Date().toISOString() });
-    if (fast) shared = Promise.resolve(fast);
-    else interim.fallbackReason = `FastEmbed model unavailable: ${createFastEmbedder.lastError}`;
+    shared = Promise.resolve(fast || fallback(`FastEmbed model unavailable: ${createFastEmbedder.lastError}`));
   });
-  return shared;
+  return initial;
 }
 
 /** Where the semantic model stands: forced | loading | downloading | ready | failed. */

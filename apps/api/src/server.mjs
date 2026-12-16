@@ -1,3 +1,4 @@
+import { getEmbedder } from '@chronocase/engines';
 import { PrismaClient } from '@prisma/client';
 import { buildApp } from './app.mjs';
 import { makeClock } from './clock.mjs';
@@ -32,6 +33,7 @@ const runSweep = () => {
   sweeping = app.sweep().catch(err => app.log.error({ err }, 'SLA sweep failed')).finally(() => { sweeping = null; });
   return sweeping;
 };
+void getEmbedder(); // warm asynchronously; the API uses the labelled hash fallback in the meantime
 await runSweep();
 const timer = setInterval(runSweep, SWEEP_MS);
 timer.unref();

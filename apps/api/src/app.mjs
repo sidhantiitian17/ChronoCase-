@@ -332,7 +332,7 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     // Entity resolver (engines): exact reference first, then same-agency similarity inside the link window.
     // An AUTO_SIMILAR match joins that booking case provisionally; identical references across agencies never link.
     const resolved = await resolveForCreate(prisma, { agencyId: agency.id, bookingRef, title: body.title, description: body.description,
-      intentCode: intent.code, now });
+      intentCode: intent.code, now, suggestions: false });
     const similarCase = resolved.linkType === 'AUTO_SIMILAR' && resolved.bookingCaseId
       ? await prisma.bookingCase.findFirst({ where: { id: resolved.bookingCaseId, agencyId: agency.id } }) : null;
 

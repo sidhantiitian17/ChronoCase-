@@ -31,3 +31,23 @@ test('a failed download keeps the fallback and says why', async () => {
   assert.match(e.fallbackReason, /FastEmbed model unavailable/);
   rmSync(cache, { recursive: true, force: true });
 });
+
+test('a cached model also serves hash without waiting for load or warm-up', async () => {
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  const { getEmbedder, embedderStatus, FASTEMBED_REPO } = await import('./embedder.mjs?cached-model-regression');
+  const dir = join(cache, FASTEMBED_REPO.replace('/', '_'));
+  mkdirSync(dir, { recursive: true });
+  for (const file of ['model_optimized.onnx', 'tokenizer.json', 'tokenizer_config.json', 'config.json', 'special_tokens_map.json']) {
+    writeFileSync(join(dir, file), '{}');
+  }
+  try {
+    const selecting = getEmbedder();
+    assert.equal(embedderStatus().state, 'loading');
+    const first = await selecting;
+    assert.equal(first.name, 'hash-ngram');
+    assert.match(first.fallbackReason, /loading/);
+    for (let i = 0; i < 100 && embedderStatus().state === 'loading'; i++) await new Promise(r => setTimeout(r, 50));
+    assert.equal(embedderStatus().state, 'failed');
+    assert.equal((await getEmbedder()).name, 'hash-ngram');
+  } finally { rmSync(cache, { recursive: true, force: true }); }
+});

@@ -23,7 +23,12 @@ API process with no API key. You don't need to do anything for it:
 - **First run:** the model (a quantized ONNX file of a few tens of MB) downloads in the background from Hugging Face. Requests don't
   wait for it. Until it is ready they use a hashed word and character n-gram fallback, then switch over
   by themselves.
-- **Later runs:** the model loads from `~/.cache/fastembed` (or `FASTEMBED_CACHE_DIR`).
+- **Later runs:** the model loads from `~/.cache/fastembed` (or `FASTEMBED_CACHE_DIR`) in the
+  background, with the same non-blocking fallback until the warm-up completes.
+- **CPU cost:** ticket embeddings use up to 96 tokens and small inference batches. Repeated identical
+  input reuses its vector in a bounded, in-memory cache; edited text gets a new vector. Analytics
+  still counts each ticket separately. Theme reports cached during warm-up do not carry over to
+  FastEmbed once it is ready.
 - **Ahead of time:** `npm run model:download` in this folder fetches the model and checks it loads.
   `HF_ENDPOINT` points it at a mirror.
 - **Offline or in tests:** `CHRONOCASE_EMBEDDER=hash` forces the fallback.
