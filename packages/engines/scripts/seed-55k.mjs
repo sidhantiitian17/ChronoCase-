@@ -223,6 +223,9 @@ export async function seedBulk({ connectionString = process.env.DATABASE_URL, or
     // The Ticket id sequence is left where the API seed put it, so the demo's next new contact still gets
     // id 77419. Live creation stays below the bulk range unless more than 120K tickets are created.
     await client.query('COMMIT');
+    // A bulk COPY leaves the planner's statistics stale until autovacuum runs, and the first queries then
+    // pick sequential scans (linked-case view about 110 ms instead of about 6). Refresh them now.
+    await client.query('ANALYZE');
     const { rows: [{ n }] } = await client.query('SELECT COUNT(*)::int AS n FROM "Ticket"');
     log(`Seeded ${count} bulk tickets for org '${org}' on ${usedCases.length} booking cases in ${Date.now() - started} ms; ${n} tickets in total.`);
     return { inserted: count, cases: usedCases.length, total: n };
