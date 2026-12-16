@@ -1,9 +1,13 @@
 import { fileURLToPath } from 'node:url';
 
 const backend = new URL(process.env.CHRONOCASE_API_ORIGIN ?? 'http://127.0.0.1:4000');
-if (!['http:', 'https:'].includes(backend.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(backend.hostname)
-    || backend.username || backend.password || backend.pathname !== '/' || backend.search || backend.hash) {
-  throw new Error('CHRONOCASE_API_ORIGIN must be a loopback origin');
+const loopback = ['http:', 'https:'].includes(backend.protocol)
+  && ['localhost', '127.0.0.1', '[::1]'].includes(backend.hostname);
+const hostedDemo = process.env.CHRONOCASE_HOSTED_DEMO === '1'
+  && backend.protocol === 'https:' && !backend.port
+  && /^[a-z0-9-]+\.(?:onrender\.com|up\.railway\.app)$/.test(backend.hostname);
+if ((!loopback && !hostedDemo) || backend.username || backend.password || backend.pathname !== '/' || backend.search || backend.hash) {
+  throw new Error('CHRONOCASE_API_ORIGIN must be loopback or an HTTPS Render or Railway origin with CHRONOCASE_HOSTED_DEMO=1');
 }
 const staticHydration = process.env.NODE_ENV === 'development'
   ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'" : "script-src 'self' 'unsafe-inline'";
@@ -21,6 +25,7 @@ const securityHeaders = [
 export default {
   // gzip buffered live events through the Next rewrite. Compress other traffic at the edge, not here.
   compress: false,
+  env: { NEXT_PUBLIC_CHRONOCASE_JUDGE_DEMO: hostedDemo ? '1' : '0' },
   async headers() { return [{ source: "/:path*", headers: securityHeaders }]; },
   transpilePackages: ['@chronocase/shared'],
   turbopack: { root: fileURLToPath(new URL('../..', import.meta.url)) },

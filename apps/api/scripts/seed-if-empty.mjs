@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { PrismaClient } from '@prisma/client';
 import { seed } from '../src/seed.mjs';
@@ -14,6 +15,16 @@ try {
     seeded = true;
   } else {
     console.log(`Database already has ${count} organization(s); skipping seed`);
+    if (process.env.CHRONOCASE_JUDGE_DEMO === '1') {
+      // Idempotent backfill on the existing synthetic judge DB. Never reset tickets.
+      const config = JSON.parse(await readFile(new URL('../seed-data/demo-tenant.json', import.meta.url), 'utf8'));
+      const organization = await prisma.organization.findUnique({ where: { slug: config.organization.slug } });
+      if (organization && config.macros?.length) {
+        await prisma.macro.createMany({ data: config.macros.map(m => ({
+          organizationId: organization.id, title: m.title, body: m.body, intents: m.intents, internal: m.internal,
+        })), skipDuplicates: true });
+      }
+    }
   }
 } finally {
   await prisma.$disconnect();

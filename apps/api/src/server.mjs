@@ -4,6 +4,8 @@ import { buildApp } from './app.mjs';
 import { makeClock } from './clock.mjs';
 
 const env = process.env;
+const judgeDemo = env.CHRONOCASE_JUDGE_DEMO === '1';
+if (judgeDemo) env.CHRONOCASE_EMBEDDER = 'hash';
 const prisma = new PrismaClient();
 const clock = makeClock(env.CLOCK_NOW);
 const app = await buildApp({
@@ -13,7 +15,8 @@ const app = await buildApp({
   webOrigin: env.WEB_ORIGIN ?? 'http://localhost:3000', // comma separated list of browser origins
   hsts: env.HSTS === '1', // only when served over HTTPS
   trustProxy: env.TRUST_PROXY === '1', // only behind a reverse proxy you control
-  simulation: env.CHRONOCASE_SIM === '1', // demo Simulation drawer writes; off in production
+  judgeDemo,
+  simulation: !judgeDemo && env.CHRONOCASE_SIM === '1', // demo Simulation drawer writes; off in production
   webhooks: { allowPrivate: env.WEBHOOK_ALLOW_PRIVATE === '1' }, // http and private hosts, for local receivers only
   loginLimit: { perIp: Number(env.LOGIN_LIMIT_PER_IP ?? 60), perEmail: Number(env.LOGIN_LIMIT_PER_EMAIL ?? 20), windowMs: 60_000 },
   // Structured JSON logs (pino) with the request id on every line. Tokens and the events ticket are never logged.

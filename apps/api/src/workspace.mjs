@@ -166,10 +166,14 @@ export function createWebhookDispatcher({ prisma, bus, log, allowPrivate = false
 // ---- Routes ---------------------------------------------------------------------------------------
 
 export async function registerWorkspace(app, { prisma, clock, bus, currentUser, visibleTicket, event, respond, parse, require, ticketId,
-  webhooks: webhookOptions = {} }) {
-  const dispatcher = createWebhookDispatcher({ prisma, bus, log: app.log, ...webhookOptions });
-  app.decorate('webhooksSettled', dispatcher.settled);
-  app.addHook('onClose', dispatcher.close);
+  webhooks: webhookOptions = {}, judgeDemo = false }) {
+  const dispatcher = judgeDemo ? null : createWebhookDispatcher({ prisma, bus, log: app.log, ...webhookOptions });
+  app.decorate('webhooksSettled', dispatcher?.settled ?? (() => Promise.resolve()));
+  if (dispatcher) app.addHook('onClose', dispatcher.close);
+  const requireMacroManage = user => {
+    if (judgeDemo) throw notFound('Macro administration is unavailable in the judging demo');
+    require(user, 'macro:manage');
+  };
   const pathId = (raw, what) => { if (!ID.test(String(raw))) throw notFound(`${what} not found`); return String(raw); };
 
   // Macros
@@ -182,27 +186,27 @@ export async function registerWorkspace(app, { prisma, clock, bus, currentUser, 
 
   app.get('/api/macros', async req => {
     const user = await currentUser(req);
-    if (!can(user.role, 'macro:use') && !can(user.role, 'macro:manage')) throw forbidden();
+    if (!can(user.role, 'macro:use')) requireMacroManage(user);
     const rows = await prisma.macro.findMany({ where: { organizationId: user.organizationId }, orderBy: { title: 'asc' } });
     return { items: rows.map(macroOut) };
   });
   app.post('/api/macros', async (req, reply) => {
     const user = await currentUser(req);
-    require(user, 'macro:manage');
+    requireMacroManage(user);
     const input = parse(MacroInput, req.body);
     const row = await prisma.macro.create({ data: { ...input, organizationId: user.organizationId, createdById: user.id } }).catch(uniqueTitle);
     return reply.code(201).send(macroOut(row));
   });
   app.post('/api/macros/:id', async req => {
     const user = await currentUser(req);
-    require(user, 'macro:manage');
+    requireMacroManage(user);
     const macro = await ownMacro(user, req.params.id);
     const input = parse(MacroUpdate, req.body);
     return macroOut(await prisma.macro.update({ where: { id: macro.id }, data: input }).catch(uniqueTitle));
   });
   app.delete('/api/macros/:id', async (req, reply) => {
     const user = await currentUser(req);
-    require(user, 'macro:manage');
+    requireMacroManage(user);
     const macro = await ownMacro(user, req.params.id);
     await prisma.macro.delete({ where: { id: macro.id } });
     return reply.code(204).send();
@@ -283,6 +287,9 @@ export async function registerWorkspace(app, { prisma, clock, bus, currentUser, 
         .map(r => ({ ticketId: r.ticketId, title: r.ticket.title, score: r.score, comment: r.comment, intent: r.ticket.intent, at: iso(r.createdAt) })),
     };
   });
+
+  // The public demo exposes neither webhook routes nor the outbound dispatcher.
+  if (!dispatcher) return;
 
   // Webhooks (Lead only)
   async function ownWebhook(user, raw) {

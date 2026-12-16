@@ -71,7 +71,7 @@ const liveReason = route => route === '/api/tickets' ? 'created' : route.startsW
  * @param {boolean|string} [opts.trustProxy] honour X-Forwarded-For from a known proxy
  */
 export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://localhost:3000', logger = false,
-  loginLimit = { perIp: 60, perEmail: 20, windowMs: 60_000 }, hsts = false, trustProxy = false, simulation = false, webhooks = {} }) {
+  loginLimit = { perIp: 60, perEmail: 20, windowMs: 60_000 }, hsts = false, trustProxy = false, simulation = false, webhooks = {}, judgeDemo = false }) {
   if (!jwtSecret || jwtSecret.length < 32) throw new Error('JWT_SECRET is required (at least 32 characters; try: openssl rand -hex 32)');
   if (/^<|generate|change.?me|placeholder/i.test(jwtSecret)) throw new Error('JWT_SECRET still holds the .env.example placeholder; set a real value (openssl rand -hex 32)');
   const app = Fastify({
@@ -205,14 +205,14 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
   // Simulation writes are a demo tool: off unless the deployment turns them on (CHRONOCASE_SIM=1), and only
   // while the clock is frozen. Reset reseeds the whole database, so it is the Lead's alone.
   const requireFrozen = () => {
-    if (!simulation) throw forbidden('Simulation is off in this deployment (set CHRONOCASE_SIM=1 for a demo)');
+    if (!simulation || judgeDemo) throw forbidden('Simulation is off in this deployment (set CHRONOCASE_SIM=1 for a demo)');
     if (!clock.frozen) throw conflict('Simulation needs a frozen clock (set CLOCK_NOW)');
   };
   const simState = async (user, extra) => ({ now: clock().toISOString(), frozen: Boolean(clock.frozen), outages: listOutages(user.organizationId),
     calendars: await calendarsOf(prisma, user.organizationId),
-    controls: { enabled: Boolean(simulation && clock.frozen), reset: can(user.role, 'sim:reset') }, ...extra });
+    controls: { enabled: Boolean(simulation && !judgeDemo && clock.frozen), reset: !judgeDemo && can(user.role, 'sim:reset') }, ...extra });
 
-  app.post('/api/ops/sla-sweep', async req => { requireStaff(await currentUser(req)); return sweep(); });
+  app.post('/api/ops/sla-sweep', async req => { requireStaff(await currentUser(req)); if (judgeDemo) throw forbidden('Manual sweeps are off in the judging demo'); return sweep(); });
   app.get('/api/sim', async req => { const user = await currentUser(req); requireStaff(user); return simState(user); });
   app.post('/api/sim/clock', async req => {
     const user = await currentUser(req);
@@ -611,7 +611,7 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
   // They reuse this API's session check, so roles, agency scope and error shapes stay identical.
   await registerEngines(app, { prisma, clock, authenticate: req => currentUser(req) });
   // Macros, CSAT and webhooks.
-  await registerWorkspace(app, { prisma, clock, bus, currentUser, visibleTicket, event, respond, parse, require, ticketId, webhooks });
+  await registerWorkspace(app, { prisma, clock, bus, currentUser, visibleTicket, event, respond, parse, require, ticketId, webhooks, judgeDemo });
   return app;
 }
 

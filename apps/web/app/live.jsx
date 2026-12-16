@@ -15,6 +15,7 @@ import { copy, brandingFor, brandingVariables } from './branding.mjs';
 function viewFor(role) {
   return role === 'REQUESTER' ? 'mine' : role === 'ESCALATION_MANAGER' ? 'escalations' : 'all';
 }
+const JUDGE_DEMO = process.env.NEXT_PUBLIC_CHRONOCASE_JUDGE_DEMO === '1';
 const PAGE_SIZE = 60;
 const emails = value => String(value ?? '').split(',').map(email => email.trim()).filter(Boolean);
 const EMPTY_FILTERS = { view: '', queue: '', region: '', intent: '', bookingRef: '' };
@@ -368,7 +369,7 @@ export default function LiveWorkbench({ onFixture }) {
   }
   const hasSidebar = Boolean(session && !isRequester);
   const extraPermission = { macros:'macro:manage', webhooks:'webhook:manage', satisfaction:'csat:read' };
-  const extrasVisible = Boolean(session && extrasView && can(role,extraPermission[extrasView]));
+  const extrasVisible = Boolean(session && extrasView && (!JUDGE_DEMO || extrasView === 'satisfaction') && can(role,extraPermission[extrasView]));
   const showReport = Boolean(session && showInsights && can(role,'report:read'));
   const activeView = queueFilters.view || viewFor(role);
   const heading = isRequester ? copy.requester : ({ triage:'Unassigned queue', mine:'My queue', escalations:copy.escalations }[activeView]
@@ -393,9 +394,9 @@ export default function LiveWorkbench({ onFixture }) {
       <nav className="controls" aria-label="Workbench controls">
         <button disabled={busy} onClick={onFixture}>Synthetic fixture</button>
         {session && <span className="demo-marker">Demo workspace</span>}
-        {can(role,'macro:manage') && <button type="button" aria-pressed={extrasView==='macros'} onClick={()=>setExtrasView('macros')}>Macro library</button>}
+        {!JUDGE_DEMO && can(role,'macro:manage') && <button type="button" aria-pressed={extrasView==='macros'} onClick={()=>setExtrasView('macros')}>Macro library</button>}
         {can(role,'csat:read') && <button type="button" aria-pressed={extrasView==='satisfaction'} onClick={()=>setExtrasView('satisfaction')}>Satisfaction</button>}
-        {can(role,'webhook:manage') && <button type="button" aria-pressed={extrasView==='webhooks'} onClick={()=>setExtrasView('webhooks')}>Webhooks</button>}
+        {!JUDGE_DEMO && can(role,'webhook:manage') && <button type="button" aria-pressed={extrasView==='webhooks'} onClick={()=>setExtrasView('webhooks')}>Webhooks</button>}
         {session && <button disabled={busy} onClick={resetSession}>Sign out of demo</button>}
       </nav>
     </header>
