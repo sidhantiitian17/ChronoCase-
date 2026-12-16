@@ -132,20 +132,35 @@ jobs:
           CHRONOCASE_TEST_PAGINATION: '1'
           DEMO_URL: http://127.0.0.1:3101
         run: |
+          require_api_port_closed() {
+            if (exec 3<>/dev/tcp/127.0.0.1/4000) 2>/dev/null; then
+              echo 'API port 4000 still has a listener; refusing to reuse it.' >&2
+              return 1
+            fi
+          }
           start_api() {
-            (cd apps/api && exec npm start) >>/tmp/chronocase-api.log 2>&1 &
+            require_api_port_closed
+            # exec Node, not npm: $! must be the API process itself so shutdown resets the demo clock.
+            (cd apps/api && exec node --env-file-if-exists=.env src/server.mjs) >>/tmp/chronocase-api.log 2>&1 &
             api=$!
             for i in $(seq 1 40); do
-              if curl --fail --silent http://127.0.0.1:4000/api/health >/dev/null; then return 0; fi
+              if ! kill -0 "$api" 2>/dev/null; then break; fi
+              if curl --fail --silent --max-time 2 http://127.0.0.1:4000/api/health >/dev/null; then return 0; fi
               sleep 1
             done
             tail -40 /tmp/chronocase-api.log
             return 1
           }
+          stop_api() {
+            kill "$api"
+            wait "$api" 2>/dev/null || true
+            unset api
+            require_api_port_closed
+          }
+          trap 'if [[ -n ${api:-} ]]; then kill "$api" 2>/dev/null || true; fi; if [[ -n ${web:-} ]]; then kill "$web" 2>/dev/null || true; fi' EXIT
           start_api
           (cd apps/web && exec ./node_modules/.bin/next start --hostname 127.0.0.1 --port 3101) >/tmp/chronocase-web.log 2>&1 &
           web=$!
-          trap 'kill "$api" "$web" 2>/dev/null || true' EXIT
           for i in $(seq 1 40); do
             if curl --fail --silent "$DEMO_URL/api/health" >/dev/null; then break; fi
             sleep 1
@@ -157,7 +172,7 @@ jobs:
           (cd apps/web && npm run test:live)
 
           # The HTTP journeys expect a fresh seed too: stop the API, reseed, start it again.
-          kill "$api"; wait "$api" 2>/dev/null || true
+          stop_api
           (cd apps/api && npm run seed)
           node packages/engines/scripts/seed-55k.mjs
           start_api
