@@ -1,10 +1,12 @@
 'use client';
-import { useEffect, useState, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { FIXTURE, INTENTS, PRIORITIES, GENERIC_TARGETS, can, canTransition } from '@chronocase/shared';
 import { apiClient, describeApiError } from '../api-client.mjs';
 import * as Shared from '@chronocase/shared';
 import { readQueueStream } from '../live-events.mjs';
 import Insights from './insights.jsx';
+import WebhookSettings from './webhook-settings.jsx';
+import { TicketMacros, TicketSatisfaction, SatisfactionInsights, ManageMacros } from './ticket-extras.jsx';
 import Brand from './brand.jsx';
 import CalendarDrawer from './calendar-drawer.jsx';
 import WorkspaceSidebar from './workspace-sidebar.jsx';
@@ -35,6 +37,8 @@ export default function LiveWorkbench({ onFixture }) {
   const [detail, setDetail] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [queueError, setQueueError] = useState('');
+  const [detailState, setDetailState] = useState(null);
   const [notice, setNotice] = useState('');
   const [agents, setAgents] = useState([]);
   const [org, setOrg] = useState({ state: 'loading', config: null });
@@ -46,6 +50,7 @@ export default function LiveWorkbench({ onFixture }) {
   const [suggestion, setSuggestion] = useState(null);
   const [digest, setDigest] = useState(null);
   const [showInsights, setShowInsights] = useState(false);
+  const [extrasView, setExtrasView] = useState(null);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [updatesPaused, setUpdatesPaused] = useState(false);
   const [syncFailed, setSyncFailed] = useState(false);
@@ -89,6 +94,8 @@ export default function LiveWorkbench({ onFixture }) {
 
   function resetSession() {
     setSession(null);
+    setQueueError('');
+    setDetailState(null);
     setTickets([]);
     setDetail(null);
     setAgents([]);
@@ -102,6 +109,7 @@ export default function LiveWorkbench({ onFixture }) {
     setTargetAssignee('');
     setTargetIntent('');
     setShowInsights(false);
+    setExtrasView(null);
     setCalendarOpen(false);
     setQueueFilters(EMPTY_FILTERS);
     setNextOffset(null);
@@ -112,15 +120,17 @@ export default function LiveWorkbench({ onFixture }) {
     activeListQuery.current = null;
   }
 
-  async function run(work) {
+  async function run(work, onError = message => setError(message)) {
     if (running.current) return;
     running.current = true;
     setBusy(true);
     setError('');
     try { await work(); }
     catch (e) {
-      if (e.status === 401) resetSession();
-      setError(describeApiError(e, 'The live request failed.'));
+      if (e.status === 401) {
+        resetSession();
+        setError(describeApiError(e, 'Please reconnect to the demo API.'));
+      } else onError(describeApiError(e, 'The live request failed.'));
     } finally { running.current = false; setBusy(false); }
   }
 
@@ -130,6 +140,7 @@ export default function LiveWorkbench({ onFixture }) {
       ? (applied.current.bookingRef ? { bookingRef: applied.current.bookingRef } : {}) : applied.current;
     const { view, ...query } = filters;
     const activeView = view ?? viewFor(current.user.role);
+    setQueueError('');
     const list = await api.list(activeView, query);
     activeListQuery.current = { view: activeView, query };
     setTickets(list.items);
@@ -140,6 +151,10 @@ export default function LiveWorkbench({ onFixture }) {
     setUpdatesPaused(false);
     setSyncFailed(false);
     return api;
+  }
+
+  function retryQueue() {
+    run(() => refresh(session), setQueueError);
   }
 
   function loadMore() {
@@ -260,6 +275,12 @@ export default function LiveWorkbench({ onFixture }) {
   const queueCatalogLoading = org.state === 'loading' || org.state === 'error';
 
   const role = session?.user.role;
+  const extensionApi = useMemo(() => apiClient(session ?? {}), [session]);
+  const detailId = detail?.id;
+  const loadTicketMacros = useCallback(() => extensionApi.listTicketMacros(detailId), [extensionApi, detailId]);
+  const commitTicketExtra = ticket => {
+    if (selected.current === ticket.id) setDetail(ticket);
+  };
   const isRequester = role === 'REQUESTER';
   const canEscalate = can(role, 'ticket:escalate') && canTransition(detail?.status, 'ESCALATED');
   const canClaim = can(role, 'ticket:claim') && detail?.status === 'ESCALATED' && !detail.assignee;
@@ -281,16 +302,18 @@ export default function LiveWorkbench({ onFixture }) {
   function openDetail(id) {
     run(async () => {
       setDetail(null);
+      setDetailState({ id, loading: true });
       setDigest(null);
       selected.current = null;
       const found = await apiClient(session).detail(id);
       setChangedTicketId(null);
       selected.current = found.id;
       setDetail(found);
+      setDetailState(null);
       setTargetQueue(found.queue);
       setTargetAssignee(found.assignee?.id ?? '');
       setTargetIntent(found.intent.code);
-    });
+    }, error => setDetailState({ id, error }));
   }
 
   function perform(action) {
@@ -333,15 +356,19 @@ export default function LiveWorkbench({ onFixture }) {
 
   function selectQueue(view) {
     setShowInsights(false);
+    setExtrasView(null);
     run(async () => {
       setQueueFilters({ ...EMPTY_FILTERS, view });
       applied.current = { view };
       selected.current = null;
       setDetail(null);
+      setDetailState(null);
       await refresh(session);
-    });
+    }, setQueueError);
   }
   const hasSidebar = Boolean(session && !isRequester);
+  const extraPermission = { macros:'macro:manage', webhooks:'webhook:manage', satisfaction:'csat:read' };
+  const extrasVisible = Boolean(session && extrasView && can(role,extraPermission[extrasView]));
   const showReport = Boolean(session && showInsights && can(role,'report:read'));
   const activeView = queueFilters.view || viewFor(role);
   const heading = isRequester ? copy.requester : ({ triage:'Unassigned queue', mine:'My queue', escalations:copy.escalations }[activeView]
@@ -366,6 +393,9 @@ export default function LiveWorkbench({ onFixture }) {
       <nav className="controls" aria-label="Workbench controls">
         <button disabled={busy} onClick={onFixture}>Synthetic fixture</button>
         {session && <span className="demo-marker">Demo workspace</span>}
+        {can(role,'macro:manage') && <button type="button" aria-pressed={extrasView==='macros'} onClick={()=>setExtrasView('macros')}>Macro library</button>}
+        {can(role,'csat:read') && <button type="button" aria-pressed={extrasView==='satisfaction'} onClick={()=>setExtrasView('satisfaction')}>Satisfaction</button>}
+        {can(role,'webhook:manage') && <button type="button" aria-pressed={extrasView==='webhooks'} onClick={()=>setExtrasView('webhooks')}>Webhooks</button>}
         {session && <button disabled={busy} onClick={resetSession}>Sign out of demo</button>}
       </nav>
     </header>
@@ -376,9 +406,14 @@ export default function LiveWorkbench({ onFixture }) {
       })} />}
     <div className={hasSidebar ? 'workspace-frame' : undefined}>
     {hasSidebar && <WorkspaceSidebar active={showReport ? 'insights' : activeView} busy={busy} user={session.user}
-      canSeeInsights={can(role,'report:read')} onView={selectQueue} onInsights={() => setShowInsights(true)} onCalendar={() => setCalendarOpen(true)} />}
+      canSeeInsights={can(role,'report:read')} onView={selectQueue} onInsights={() => { setExtrasView(null); setShowInsights(true); }} onCalendar={() => setCalendarOpen(true)} />}
     <div className="workspace-content" id="main-content" tabIndex={-1}>
-    {showReport ? <Insights embedded session={session} onBack={() => setShowInsights(false)}
+    {extrasVisible ? <>
+      <div className="controls"><button type="button" onClick={()=>setExtrasView(null)}>Back to queue</button></div>
+      {extrasView==='macros' && <ManageMacros load={extensionApi.listMacros} save={extensionApi.saveMacro} remove={extensionApi.removeMacro}/>}
+      {extrasView==='satisfaction' && <SatisfactionInsights load={extensionApi.csatInsights} onOpenTicket={id=>{setExtrasView(null);setShowInsights(false);openDetail(id);}}/>}
+      {extrasView==='webhooks' && <WebhookSettings api={extensionApi}/>}
+    </> : showReport ? <Insights embedded session={session} onBack={() => setShowInsights(false)}
       onTicket={id => { setShowInsights(false); openDetail(id); }} /> : <>
     <section className="intro workspace-intro">
       <div><p className="workspace-context">{copy.workbenchContext}</p>
@@ -413,9 +448,14 @@ export default function LiveWorkbench({ onFixture }) {
         const found = await apiClient().login(FIXTURE.users[actor]);
         setObservedQueues([]);
         setOrg({ state:'loading', config:null });
-        const api = await refresh(found);
+        const api = apiClient(found);
         setAgents([]);
         setSession(found);
+        try { await refresh(found); }
+        catch (listError) {
+          if (listError.status === 401) throw listError;
+          setQueueError(describeApiError(listError,'The queue is unavailable.'));
+        }
         if (can(found.user.role, 'ticket:assign')) {
           try { setAgents((await api.agents()).items); }
           catch (agentError) {
@@ -460,15 +500,16 @@ export default function LiveWorkbench({ onFixture }) {
           </span><button disabled={busy} onClick={() => run(async () => {
             const api = await refresh(session);
             if (selected.current != null) setDetail(await api.detail(selected.current));
-          })}>Refresh</button></div></div>
+          }, setQueueError)}>Refresh</button></div></div>
           <form className="queue-filters controls" onSubmit={event => {
             event.preventDefault();
             run(async () => {
               applied.current = Object.fromEntries(Object.entries(queueFilters).filter(([,value])=>value.trim()).map(([key,value])=>[key,value.trim()]));
               setDetail(null);
+              setDetailState(null);
               selected.current=null;
               await refresh(session);
-            });
+            }, setQueueError);
           }}>
             <label>Filter by booking reference <input value={queueFilters.bookingRef} onChange={e=>setQueueFilters({...queueFilters,bookingRef:e.target.value})} maxLength={64}/></label>
             {!isRequester && <>
@@ -490,6 +531,7 @@ export default function LiveWorkbench({ onFixture }) {
             <button disabled={busy}>Apply filters</button>
           </form>
           {busy && <p role="status" className="notice">Loading live data…</p>}
+          {queueError && <div className="notice risk"><p role="alert">{queueError}</p><button disabled={busy} onClick={retryQueue}>Retry queue</button></div>}
           {tickets.length > 0 && <div className="controls queue-result-controls" aria-label="Queue results">
             <span aria-live="polite">{tickets.length.toLocaleString('en-US')} of {total.toLocaleString('en-US')} tickets loaded</span>
             {nextOffset !== null && <button disabled={busy} onClick={loadMore}>Load more tickets</button>}
@@ -499,7 +541,7 @@ export default function LiveWorkbench({ onFixture }) {
             <span>{page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, tickets.length)} of {tickets.length} loaded</span>
             <button disabled={busy || (page + 1) * PAGE_SIZE >= tickets.length} onClick={() => setPage(page + 1)}>Next page</button>
           </div>}
-          {!tickets.length && !busy ? <div className="queue-empty"><strong>No tickets in this queue.</strong><p>Try another booking reference or change the filters.</p></div> : <table className="desk-ticket-table"><caption className="sr-only">Booking operations tickets, ordered by priority score</caption><thead><tr><th scope="col">Ticket</th><th scope="col">Booking</th><th scope="col">Status</th><th scope="col" className="sla-column">SLA</th></tr></thead>
+          {!tickets.length && !busy && !queueError ? <div className="queue-empty"><strong>No tickets in this queue.</strong><p>Try another booking reference or change the filters.</p></div> : <table className="desk-ticket-table"><caption className="sr-only">Booking operations tickets, ordered by priority score</caption><thead><tr><th scope="col">Ticket</th><th scope="col">Booking</th><th scope="col">Status</th><th scope="col" className="sla-column">SLA</th></tr></thead>
             <tbody>{tickets.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map(ticket => <tr key={ticket.id}>
               <td><button className="ticket" aria-pressed={ticket.id === selected.current} disabled={busy} onKeyDown={moveTicketFocus} onClick={() => openDetail(ticket.id)}><strong>{ticket.title}</strong><span>#{ticket.id} · {ticket.agency.code}</span></button></td>
               <td className="mono">{ticket.bookingRef}</td><td><span className="status" data-state={ticket.status}>{display(ticket.status)}</span></td>
@@ -547,6 +589,10 @@ export default function LiveWorkbench({ onFixture }) {
             </select></label>}
             <button disabled={busy}>Save comment</button>
           </form>}
+          {can(role,'macro:use') && <TicketMacros key={'macro-'+detail.id} load={loadTicketMacros}
+            apply={(id,body)=>extensionApi.applyTicketMacro(detail.id,id,body)} onApplied={commitTicketExtra}/>}
+          {(detail.csat || can(role,'csat:submit')) && <TicketSatisfaction key={'csat-'+detail.id} csat={detail.csat}
+            eligible={can(role,'csat:submit')&&detail.csatEligible} submit={body=>extensionApi.submitCsat(detail.id,body)} onRated={commitTicketExtra}/>}
           {(detail.envelopes.length > 0 || can(role,'envelope:write')) && <section className="envelopes"><h3>Side conversations</h3>
             {detail.envelopes.map(e => <section key={e.id} className="envelope"><h4>{e.subject}</h4><p>{display(e.kind)}</p>
               <ul>{e.participants.map(p => <li key={p.role + p.email}>{p.role}: {p.email}{p.pinned ? ' (pinned)' : ''}</li>)}</ul>
@@ -601,7 +647,9 @@ export default function LiveWorkbench({ onFixture }) {
             </select></label><button disabled={busy || !targetIntent || targetIntent === detail.intent.code} onClick={() => perform('intent')}>Save intent</button>
           </section>}
 
-        </> : <div className="desk-empty-detail"><span aria-hidden="true">⌁</span>
+        </> : detailState?.loading ? <p role="status" className="notice">Loading ticket details…</p>
+          : detailState?.error ? <div className="notice risk"><p role="alert">{detailState.error}</p><button disabled={busy} onClick={() => openDetail(detailState.id)}>Retry ticket details</button></div>
+          : <div className="desk-empty-detail"><span aria-hidden="true">⌁</span>
           <strong>{copy.noSelection}</strong><p>Look up a booking to see its history, deadlines and owners.</p></div>}</aside>
       </div>
     </>}

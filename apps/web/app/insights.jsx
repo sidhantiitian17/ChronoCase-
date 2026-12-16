@@ -68,7 +68,7 @@ export default function Insights({ session, onBack, onTicket, embedded = false }
         {state.engine.name === 'hash-ngram' && ' (fallback, not FastEmbed)'}
       </p>}
       {state.loading ? <p className="notice" role="status">Loading weekly themes…</p>
-        : state.error ? <p className="notice risk" role="alert">{state.error}</p>
+        : state.error ? <div className="notice risk"><p role="alert">{state.error}</p><button onClick={() => setReload(n => n + 1)}>Retry insights</button></div>
         : !themes.length ? <p className="notice">No themes for this week.</p>
         : <><div className="insights-period"><strong>{state.data.total.toLocaleString('en-US')} tickets analyzed</strong>
           <span>{state.data.weekStart.slice(0,10)} to {state.data.weekEnd.slice(0,10)}</span></div>

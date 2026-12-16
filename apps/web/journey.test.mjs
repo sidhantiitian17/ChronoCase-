@@ -158,3 +158,54 @@ test('lead insights open the exact linked ticket in the mocked live HTTP contrac
     await page.getByRole('complementary',{name:'Live ticket detail'}).getByRole('heading',{name:'Exact insights sample'}).waitFor();
   } finally { await browser.close(); }
 });
+
+test('queue, detail, Insights and calendar failures show request IDs and retry in place', async () => {
+  const { FIXTURE } = await import('@chronocase/shared');
+  const browser = await chromium.launch({ ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}), headless: true });
+  try {
+    const page=await browser.newPage();
+    const ticket={id:90213,bookingRef:'TBOH-90213',bookingCaseId:'case-synthetic',agency:{id:'lon',code:'LON',name:'London fixture'},
+      title:'State recovery ticket',status:'OPEN',queue:'EU_OPS',priority:'NORMAL',assignee:null,description:'',
+      intent:{code:'REFUND::STATUS',source:'SELECTED',confidence:null},sla:{state:'HEALTHY',slackMinutes:null,qscore:0,deadline:null},
+      repeatCount:1,version:1,createdAt:FIXTURE.now,updatedAt:FIXTURE.now,checkIn:null,lcd:null,dependencies:null,routing:null,
+      linked:[],timeline:[],comments:[],envelopes:[]};
+    const failed = new Set();
+    const recoverable = {
+      '/api/tickets':['queue',{items:[ticket],total:1}],
+      '/api/tickets/90213':['detail',ticket],
+      '/api/insights/themes':['insights',{weekStart:FIXTURE.now,weekEnd:FIXTURE.checkIn,backend:'fixture',total:0,themes:[]}],
+      '/api/sim':['calendar',{now:FIXTURE.now,frozen:false,calendars:{},outages:[]}],
+    };
+    await page.route('**/api/**', async route=>{
+      const path=new URL(route.request().url()).pathname;
+      if(path==='/api/auth/login') return route.fulfill({json:{token:'fixture-token',user:{
+        id:'lead',email:FIXTURE.users.vikram,name:'Vikram',role:'LEAD',region:null,agency:null
+      }}});
+      if(path==='/api/agents') return route.fulfill({json:{items:[]}});
+      if(!recoverable[path]) return route.fulfill({status:404,body:''});
+      const [scope,data]=recoverable[path];
+      if(failed.has(path)) return route.fulfill({json:data});
+      failed.add(path);
+      return route.fulfill({status:503,headers:{'x-request-id':'req-'+scope},json:{error:{code:'UNAVAILABLE',message:'Try again.'}}});
+    });
+    await page.goto(process.env.DEMO_URL??'http://127.0.0.1:3101');
+    await page.getByRole('button',{name:'Live API'}).click();
+    await page.getByLabel('Demo account').selectOption('vikram');
+    await page.getByRole('button',{name:'Connect to API'}).click();
+    await page.getByRole('alert').getByText(/Request ID: req-queue/).waitFor();
+    await page.getByRole('button',{name:'Retry queue'}).click();
+    await page.getByRole('button',{name:/State recovery ticket/}).click();
+    await page.getByRole('alert').getByText(/Request ID: req-detail/).waitFor();
+    await page.getByRole('button',{name:'Retry ticket details'}).click();
+    await page.getByRole('heading',{name:'State recovery ticket'}).waitFor();
+    await page.getByRole('button',{name:'Insights',exact:true}).click();
+    await page.getByRole('alert').getByText(/Request ID: req-insights/).waitFor();
+    await page.getByRole('button',{name:'Retry insights'}).click();
+    await page.getByText('No themes for this week.').waitFor();
+    await page.getByRole('button',{name:'Calendar',exact:true}).click();
+    const drawer=page.getByRole('dialog',{name:'Regional calendar'});
+    await drawer.getByText(/Request ID: req-calendar/).waitFor();
+    await drawer.getByRole('button',{name:'Reload calendar'}).click();
+    await drawer.getByText('No calendar configured for this region.').waitFor();
+  } finally { await browser.close(); }
+});

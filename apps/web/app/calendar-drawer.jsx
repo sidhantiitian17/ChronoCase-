@@ -14,6 +14,7 @@ export default function CalendarDrawer({ session, onClose, onChange }) {
   const [region, setRegion] = useState('');
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     const dialog = drawer.current;
@@ -23,14 +24,15 @@ export default function CalendarDrawer({ session, onClose, onChange }) {
 
   useEffect(() => {
     let active = true;
+    setBusy(true); setError('');
     apiClient(session).calendar().then(result => {
       if (!active) return;
       setSnapshot(result);
-      setRegion(Object.keys(result.calendars)[0] ?? '');
+      setRegion(current => result.calendars[current] ? current : (Object.keys(result.calendars)[0] ?? ''));
     }, failure => { if (active) setError(describeApiError(failure, 'Calendar is unavailable.')); })
       .finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
-  }, [session]);
+  }, [session, reload]);
 
   // Older demo APIs had no controls field and enabled writes whenever the clock was frozen.
   const canSimulate = Boolean(snapshot?.frozen && (snapshot.controls?.enabled ?? true));
@@ -56,7 +58,7 @@ export default function CalendarDrawer({ session, onClose, onChange }) {
     </header>
     <div className="calendar-body">
       {busy && <p role="status">Loading calendar…</p>}
-      {error && <p role="alert" className="notice risk">{error}</p>}
+      {error && <div className="notice risk"><p role="alert">{error}</p><button disabled={busy} onClick={() => setReload(n => n + 1)}>Reload calendar</button></div>}
       {snapshot && <>
         <section className="calendar-clock" aria-label="Simulation clock">
           <div><span>{snapshot.frozen ? 'Frozen demo clock' : 'Server time'}</span><strong>{prettyClock(snapshot.now)}</strong></div>

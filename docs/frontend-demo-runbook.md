@@ -32,8 +32,8 @@ A clean joint checkout of frontend `44f4282` and backend `ac33d78` ran against n
 
 ## Clean rehearsal
 
-1. Pin frontend and backend commit SHAs and run the backend README's approved seed/migrate instructions in a disposable checkout. Preserve the existing root Node/SQLite demo as a separate fallback.
-2. Run the frontend setup in [the web README](../../apps/web/README.md). Keep the API and UI on loopback. Use the synthetic role aliases in `packages/shared/src/fixtures.mjs`; no real data or credentials.
+1. Pin frontend and backend commit SHAs and run the backend README's approved seed/migrate instructions in a disposable checkout. The retired SQLite prototype is available in Git history only; the supported demo is this PostgreSQL-backed build.
+2. Run the frontend setup in [the web README](../apps/web/README.md). Keep the API and UI on loopback. Use the synthetic role aliases in `packages/shared/src/fixtures.mjs`; no real data or credentials.
 3. Run the shared, backend and web tests. Run A–E against the actual API without intercepting requests. Capture status counts for tests and export and note which journey or claim was not verified. Rehearse the final recording from this same pinned build.
 
 

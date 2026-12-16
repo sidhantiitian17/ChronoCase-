@@ -29,8 +29,12 @@ export function describeApiError(error, fallback) {
 }
 
 export function apiClient({ token, transport = fetch } = {}) {
-  async function request(route, output, { id, envelopeId, query, body } = {}) {
-    const path = route.path.replace(':id', () => {
+  async function request(route, output, { id, envelopeId, params, query, body } = {}) {
+    const path = params ? route.path.replace(/:([a-zA-Z]+)/g, (_, key) => {
+      const value = params[key];
+      if (!['string', 'number'].includes(typeof value) || !/^[A-Za-z0-9_-]{1,100}$/.test(String(value))) throw new TypeError('Invalid record ID.');
+      return encodeURIComponent(value);
+    }) : route.path.replace(':id', () => {
       if (route === API.envelopeMessage) {
         if (typeof envelopeId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(envelopeId)) throw new TypeError('Invalid conversation ID.');
         return envelopeId;
@@ -54,6 +58,7 @@ export function apiClient({ token, transport = fetch } = {}) {
     if (!response.ok) {
       throw apiResponseError(response, data, 'The live API is unavailable.');
     }
+    if (!output) return data;
     const parsed = output.safeParse(data);
     if (!parsed.success) throw new ApiError('The server response does not match the shared API contract.', response.status, 'INVALID_RESPONSE', cleanRequestId(response.headers.get('x-request-id')));
     return parsed.data;
@@ -93,7 +98,24 @@ export function apiClient({ token, transport = fetch } = {}) {
     return request(API.listTickets, TicketPage, { query });
   }
 
+  const optional = (method, path, settings = {}, schema = null) => request({method,path}, schema, settings);
+  const listBody = { safeParse: value => ({ success: Boolean(value && Array.isArray(value.items)), data:value }) };
+  const objectBody = { safeParse: value => ({ success: Boolean(value && typeof value==='object' && !Array.isArray(value)), data:value }) };
   return {
+    listTicketMacros: id => optional('GET','/api/tickets/:id/macros',{id},listBody),
+    applyTicketMacro: (id, macroId, body) => optional('POST','/api/tickets/:id/macros/:macroId/apply',{params:{id,macroId},body},TicketDetail),
+    listMacros: () => optional('GET','/api/macros',{},listBody),
+    saveMacro: (id, body) => id == null ? optional('POST','/api/macros',{body},objectBody)
+      : optional('POST','/api/macros/:id',{params:{id},body},objectBody),
+    removeMacro: id => optional('DELETE','/api/macros/:id',{params:{id}}),
+    submitCsat: (id, body) => optional('POST','/api/tickets/:id/csat',{id,body},TicketDetail),
+    csatInsights: () => optional('GET','/api/insights/csat',{},objectBody),
+    listWebhooks: () => optional('GET','/api/webhooks',{},listBody),
+    createWebhook: body => optional('POST','/api/webhooks',{body},objectBody),
+    updateWebhook: (id, body) => optional('POST','/api/webhooks/:id',{params:{id},body}),
+    removeWebhook: id => optional('DELETE','/api/webhooks/:id',{params:{id}}),
+    webhookDeliveries: id => optional('GET','/api/webhooks/:id/deliveries',{params:{id}},listBody),
+    testWebhook: id => optional('POST','/api/webhooks/:id/test',{params:{id},body:{}}),
     exportCsv,
     health: () => request(ENGINE_API.engineHealth, EngineHealth),
     themes: (query = {}) => request(ENGINE_API.themes, ThemesReport, { query: ThemesQuery.parse(query) }),

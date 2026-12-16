@@ -77,3 +77,25 @@ test('organization configuration accepts tenant-specific codes and preserves the
   }});
   assert.deepEqual(await api.orgConfig(), API.orgConfig ? config : null);
 });
+
+test('optional settings use the same authenticated transport and reject malformed IDs', async () => {
+  const requests=[];
+  const api=apiClient({token:'synthetic',transport:async(url,init)=>{
+    requests.push([url,init.method,init.headers.Authorization,init.body?JSON.parse(init.body):null]);
+    return init.method==='DELETE' ? new Response(null,{status:204}) : Response.json({items:[]});
+  }});
+  assert.deepEqual(await api.listTicketMacros(77419),{items:[]});
+  assert.deepEqual(await api.webhookDeliveries('hook-42'),{items:[]});
+  await api.removeWebhook('hook-42');
+  await assert.rejects(api.removeWebhook('../another-route'),TypeError);
+  assert.deepEqual(requests,[
+    ['/api/tickets/77419/macros','GET','Bearer synthetic',null],
+    ['/api/webhooks/hook-42/deliveries','GET','Bearer synthetic',null],
+    ['/api/webhooks/hook-42','DELETE','Bearer synthetic',null]
+  ]);
+});
+test('optional route errors surface request IDs and never treat forbidden as empty', async () => {
+  const api=apiClient({transport:async()=>Response.json({error:{code:'FORBIDDEN',message:'Forbidden'}},{status:403,headers:{'x-request-id':'req-extra-test'}})});
+  await assert.rejects(api.listWebhooks(),error =>
+    error.status===403 && describeApiError(error).includes('Request ID: req-extra-test'));
+});
