@@ -18,6 +18,7 @@ import { listOutages, addOutage } from './simulation.mjs';
 import { orgConfig, calendarsOf, queueExists, regionExists } from './tenant.mjs';
 import { seed } from './seed.mjs';
 import { TICKET_INCLUDE, DETAIL_INCLUDE, summary, detail, userPublic, routingAddress } from './present.mjs';
+import { registerWorkspace } from './workspace.mjs';
 
 const STAFF_ROLES = ['AGENT', 'ESCALATION_MANAGER'];
 
@@ -56,8 +57,10 @@ const SECURITY_HEADERS = {
 // Mutating routes publish a live event for the ticket they changed (after the response is sent).
 const LIVE_ROUTES = new Set(['/api/tickets', '/api/envelopes/:envelopeId/messages', '/api/tickets/:id/escalate', '/api/tickets/:id/claim',
   '/api/tickets/:id/assign', '/api/tickets/:id/transfer', '/api/tickets/:id/dependencies', '/api/tickets/:id/status',
-  '/api/tickets/:id/intent', '/api/tickets/:id/comments', '/api/tickets/:id/envelopes']);
-const liveReason = route => route === '/api/tickets' ? 'created' : route.startsWith('/api/envelopes') ? 'envelope-message' : route.split('/').pop();
+  '/api/tickets/:id/intent', '/api/tickets/:id/comments', '/api/tickets/:id/envelopes', '/api/tickets/:id/csat',
+  '/api/tickets/:id/macros/:macroId/apply']);
+const liveReason = route => route === '/api/tickets' ? 'created' : route.startsWith('/api/envelopes') ? 'envelope-message'
+  : route.endsWith('/apply') ? 'macro' : route.split('/').pop();
 
 /**
  * @param {object} opts
@@ -68,7 +71,7 @@ const liveReason = route => route === '/api/tickets' ? 'created' : route.startsW
  * @param {boolean|string} [opts.trustProxy] honour X-Forwarded-For from a known proxy
  */
 export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://localhost:3000', logger = false,
-  loginLimit = { perIp: 60, perEmail: 20, windowMs: 60_000 }, hsts = false, trustProxy = false, simulation = false }) {
+  loginLimit = { perIp: 60, perEmail: 20, windowMs: 60_000 }, hsts = false, trustProxy = false, simulation = false, webhooks = {} }) {
   if (!jwtSecret || jwtSecret.length < 32) throw new Error('JWT_SECRET is required (at least 32 characters; try: openssl rand -hex 32)');
   if (/^<|generate|change.?me|placeholder/i.test(jwtSecret)) throw new Error('JWT_SECRET still holds the .env.example placeholder; set a real value (openssl rand -hex 32)');
   const app = Fastify({
@@ -95,7 +98,7 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
     if (origin) {
       reply.header('Access-Control-Allow-Origin', origin);
       reply.header('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Request-Id');
-      reply.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      reply.header('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
       reply.header('Access-Control-Expose-Headers', 'X-Request-Id, Retry-After');
       reply.header('Access-Control-Max-Age', '600');
     }
@@ -607,6 +610,8 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
   // Engine routes: intent suggest, link preview, ticket links, digest, insights themes, streamed CSV export.
   // They reuse this API's session check, so roles, agency scope and error shapes stay identical.
   await registerEngines(app, { prisma, clock, authenticate: req => currentUser(req) });
+  // Macros, CSAT and webhooks.
+  await registerWorkspace(app, { prisma, clock, bus, currentUser, visibleTicket, event, respond, parse, require, ticketId, webhooks });
   return app;
 }
 

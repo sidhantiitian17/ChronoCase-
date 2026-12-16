@@ -577,7 +577,7 @@ export default function LiveWorkbench({ onFixture }) {
             {digest?.ticketId === detail.id && <ul>{digest.bullets.map((line,index) => <li key={index}>{line}</li>)}</ul>}
           </section>}
           <h3>Timeline</h3>
-          {detail.timeline.length ? <ul aria-live="polite">{detail.timeline.map(e => <li key={e.id}>{e.message}</li>)}</ul> : <p>No events yet.</p>}
+          {detail.timeline.length ? <ul aria-live="polite">{detail.timeline.map(e => <li key={e.id}>{e.type === 'CSAT_SUBMITTED' && <strong>Satisfaction rating: </strong>}{e.message}</li>)}</ul> : <p>No events yet.</p>}
           {detail.comments.length > 0 && <section><h3>Comments</h3><ul>{detail.comments.map(c => <li key={c.id}>{c.internal ? 'Internal: ' : ''}{c.body}</li>)}</ul></section>}
           {can(role,'comment:public') && <form className="live-form" key={detail.id + '-comment'} onSubmit={event =>
             submitDetail(event, (api, fields) => api.comment(detail.id, {

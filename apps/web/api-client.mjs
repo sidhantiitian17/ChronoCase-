@@ -1,6 +1,9 @@
 import { API, ErrorBody, LoginInput, LoginOutput, CreateTicketInput, TicketList,
   TicketDetail, TicketQuery, EscalateInput, TransferInput, AssignInput, AgentList, IntentInput, StatusInput, CommentInput, OpenEnvelopeInput, EnvelopeMessageInput, SimState, SimClockInput, SimOutageInput, ENGINE_API, EngineHealth, ThemesQuery, ThemesReport, ExportQuery, SuggestIntentInput, IntentSuggestion, Digest } from '@chronocase/shared';
 import * as Shared from '@chronocase/shared';
+import { ApplyMacroInput, Macro, MacroInput, MacroList, MacroSuggestions, MacroUpdate,
+  CsatInput, CsatInsights, Webhook, WebhookCreated, WebhookDeliveries, WebhookDelivery,
+  WebhookInput, WebhookList, WebhookUpdate } from '@chronocase/shared';
 
 // Keep pagination fields when talking to newer servers, without requiring them on the fallback API.
 const TicketPage = TicketList.extend({ nextOffset: TicketList.shape.total.nonnegative().nullable().optional() });
@@ -98,24 +101,22 @@ export function apiClient({ token, transport = fetch } = {}) {
     return request(API.listTickets, TicketPage, { query });
   }
 
-  const optional = (method, path, settings = {}, schema = null) => request({method,path}, schema, settings);
-  const listBody = { safeParse: value => ({ success: Boolean(value && Array.isArray(value.items)), data:value }) };
-  const objectBody = { safeParse: value => ({ success: Boolean(value && typeof value==='object' && !Array.isArray(value)), data:value }) };
   return {
-    listTicketMacros: id => optional('GET','/api/tickets/:id/macros',{id},listBody),
-    applyTicketMacro: (id, macroId, body) => optional('POST','/api/tickets/:id/macros/:macroId/apply',{params:{id,macroId},body},TicketDetail),
-    listMacros: () => optional('GET','/api/macros',{},listBody),
-    saveMacro: (id, body) => id == null ? optional('POST','/api/macros',{body},objectBody)
-      : optional('POST','/api/macros/:id',{params:{id},body},objectBody),
-    removeMacro: id => optional('DELETE','/api/macros/:id',{params:{id}}),
-    submitCsat: (id, body) => optional('POST','/api/tickets/:id/csat',{id,body},TicketDetail),
-    csatInsights: () => optional('GET','/api/insights/csat',{},objectBody),
-    listWebhooks: () => optional('GET','/api/webhooks',{},listBody),
-    createWebhook: body => optional('POST','/api/webhooks',{body},objectBody),
-    updateWebhook: (id, body) => optional('POST','/api/webhooks/:id',{params:{id},body}),
-    removeWebhook: id => optional('DELETE','/api/webhooks/:id',{params:{id}}),
-    webhookDeliveries: id => optional('GET','/api/webhooks/:id/deliveries',{params:{id}},listBody),
-    testWebhook: id => optional('POST','/api/webhooks/:id/test',{params:{id},body:{}}),
+    listTicketMacros: id => request(API.ticketMacros, MacroSuggestions, { id }),
+    applyTicketMacro: (id, macroId, body) => request(API.applyMacro, TicketDetail,
+      { params:{ id, macroId }, body:ApplyMacroInput.parse(body) }),
+    listMacros: () => request(API.macros, MacroList),
+    saveMacro: (id, body) => id == null ? request(API.createMacro, Macro, { body:MacroInput.parse(body) })
+      : request(API.updateMacro, Macro, { params:{ id }, body:MacroUpdate.parse(body) }),
+    removeMacro: id => request(API.deleteMacro, null, { params:{ id } }),
+    submitCsat: (id, body) => request(API.csat, TicketDetail, { id, body:CsatInput.parse(body) }),
+    csatInsights: () => request(API.csatInsights, CsatInsights),
+    listWebhooks: () => request(API.webhooks, WebhookList),
+    createWebhook: body => request(API.createWebhook, WebhookCreated, { body:WebhookInput.parse(body) }),
+    updateWebhook: (id, body) => request(API.updateWebhook, Webhook, { params:{ id }, body:WebhookUpdate.parse(body) }),
+    removeWebhook: id => request(API.deleteWebhook, null, { params:{ id } }),
+    webhookDeliveries: id => request(API.webhookDeliveries, WebhookDeliveries, { params:{ id } }),
+    testWebhook: id => request(API.testWebhook, WebhookDelivery, { params:{ id } }),
     exportCsv,
     health: () => request(ENGINE_API.engineHealth, EngineHealth),
     themes: (query = {}) => request(ENGINE_API.themes, ThemesReport, { query: ThemesQuery.parse(query) }),

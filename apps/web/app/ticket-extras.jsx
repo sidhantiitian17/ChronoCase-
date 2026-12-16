@@ -54,7 +54,7 @@ export function TicketMacros({ load, apply, onApplied }) {
       event.preventDefault(); if (!draft.body.trim()) return;
       mutation.run(async()=>{const ticket=await apply(draft.id,{body:draft.body.trim(),internal:draft.internal});setDraft(null);onApplied(ticket);},'Macro posted.');
     }}>
-      <label>Macro text<textarea required rows={4} disabled={mutation.busy} value={draft.body} onChange={event=>setDraft({...draft,body:event.target.value})}/></label>
+      <label>Macro text<textarea required maxLength={5000} rows={4} disabled={mutation.busy} value={draft.body} onChange={event=>setDraft({...draft,body:event.target.value})}/></label>
       <label><input type="checkbox" disabled={mutation.busy} checked={draft.internal} onChange={event=>setDraft({...draft,internal:event.target.checked})}/> Internal note</label>
       <button disabled={mutation.busy||!draft.body.trim()}>{mutation.busy?'Posting…':'Apply macro'}</button>
     </form>}
@@ -71,7 +71,7 @@ export function TicketSatisfaction({ csat, eligible, submit, onRated }) {
         mutation.run(async()=>onRated(await submit({score:Number(score),...(comment.trim()?{comment:comment.trim()}:{})})),'Rating submitted.');
       }}><label>Overall rating<select required disabled={mutation.busy} value={score} onChange={event=>setScore(event.target.value)}>
         <option value="">Select a rating</option>{[1,2,3,4,5].map(n=><option key={n} value={n}>{n} of 5</option>)}
-      </select></label><label>Feedback (optional)<textarea rows={3} disabled={mutation.busy} value={comment} onChange={event=>setComment(event.target.value)}/></label>
+      </select></label><label>Feedback (optional)<textarea maxLength={1000} rows={3} disabled={mutation.busy} value={comment} onChange={event=>setComment(event.target.value)}/></label>
       <button disabled={!score||mutation.busy}>{mutation.busy?'Submitting…':'Submit rating'}</button></form>}
     <Feedback mutation={mutation}/>
   </section>;
@@ -88,7 +88,7 @@ export function SatisfactionInsights({ load, onOpenTicket }) {
       {data.byIntent.length>0&&<table><caption>Ratings by intent</caption><thead><tr><th scope="col">Intent</th><th scope="col">Responses</th><th scope="col">Average</th></tr></thead>
         <tbody>{data.byIntent.map(row=><tr key={row.intent}><th scope="row">{row.intent}</th><td>{row.responses}</td><td>{average(row.average)}</td></tr>)}</tbody></table>}
       {data.lowScores.length>0&&<><h4>Low scores</h4><ul>{data.lowScores.map(row=><li key={row.ticketId}>
-        <button type="button" onClick={()=>onOpenTicket(row.ticketId)}>Ticket #{row.ticketId}</button>
+        <button type="button" onClick={()=>onOpenTicket(row.ticketId)}>#{row.ticketId} · {row.title}</button>
         {' · '}{row.score} of 5{row.comment?': '+row.comment:''}</li>)}</ul></>}
     </>}
   </section>;
@@ -112,7 +112,7 @@ export function ManageMacros({ load, save, remove }) {
         mutation.run(async()=>{await save(draft.id??null,{title,body,intents,internal:draft.internal});finish();},draft.id==null?'Macro created.':'Macro saved.');
       }}><h4>{draft.id==null?'Create a macro':'Edit macro'}</h4>
         <label>Title<input required disabled={mutation.busy} value={draft.title} onChange={event=>setDraft({...draft,title:event.target.value})}/></label>
-        <label>Template<textarea required rows={4} disabled={mutation.busy} value={draft.body} onChange={event=>setDraft({...draft,body:event.target.value})}/></label>
+        <label>Template<textarea required maxLength={5000} rows={4} disabled={mutation.busy} value={draft.body} onChange={event=>setDraft({...draft,body:event.target.value})}/></label>
         <label>Intent codes (optional, comma-separated)<input disabled={mutation.busy} value={draft.intents} onChange={event=>setDraft({...draft,intents:event.target.value})}/></label>
         <label><input type="checkbox" disabled={mutation.busy} checked={draft.internal} onChange={event=>setDraft({...draft,internal:event.target.checked})}/> Internal note</label>
         <button disabled={mutation.busy}>{mutation.busy?'Saving…':'Save macro'}</button>

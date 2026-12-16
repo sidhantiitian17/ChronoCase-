@@ -87,6 +87,9 @@ model Organization {
   users        User[]
   regions      Region[]
   queues       Queue[]
+  macros       Macro[]
+  webhooks     Webhook[]
+  csat         CsatResponse[]
 }
 
 /// A tenant's operating region and its working calendar: local offset, weekend days and holidays.
@@ -206,6 +209,7 @@ model Ticket {
   comments           TicketComment[]
   envelopes          EnvelopeChannel[]
   events             CaseEvent[]
+  csat               CsatResponse?
 
   @@index([bookingCaseId])
   @@index([agencyId, status])
@@ -278,4 +282,68 @@ model CaseEvent {
 
   @@index([ticketId, createdAt])
   @@index([bookingCaseId, createdAt])
+}
+
+/// A canned reply. Its intents (full intents or families) decide which tickets it is suggested for.
+model Macro {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  title          String
+  body           String
+  intents        String[]
+  internal       Boolean      @default(false)
+  usageCount     Int          @default(0)
+  createdById    String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([organizationId, title])
+}
+
+/// A requester's satisfaction rating: one per ticket, after it is resolved or closed.
+model CsatResponse {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  ticketId       Int          @unique
+  ticket         Ticket       @relation(fields: [ticketId], references: [id])
+  requesterId    String
+  score          Int
+  comment        String       @default("")
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId, createdAt])
+}
+
+/// An outbound integration: signed POSTs to a customer URL when tickets are created or change.
+model Webhook {
+  id             String            @id @default(cuid())
+  organizationId String
+  organization   Organization      @relation(fields: [organizationId], references: [id])
+  url            String
+  events         String[]
+  secret         String
+  active         Boolean           @default(true)
+  createdById    String?
+  createdAt      DateTime          @default(now())
+  deliveries     WebhookDelivery[]
+
+  @@index([organizationId])
+}
+
+model WebhookDelivery {
+  id             String    @id @default(cuid())
+  webhookId      String
+  webhook        Webhook   @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+  event          String
+  status         String    @default("PENDING") // PENDING, SUCCEEDED or FAILED
+  attempts       Int       @default(0)
+  responseStatus Int?
+  error          String?
+  ticketId       Int?
+  createdAt      DateTime  @default(now())
+  deliveredAt    DateTime?
+
+  @@index([webhookId, createdAt])
 }

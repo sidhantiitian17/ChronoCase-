@@ -36,6 +36,7 @@ services:
       CLOCK_NOW: ${CLOCK_NOW-2026-12-17T08:00:00.000Z}
       # Demo Simulation drawer (move the clock, add outages; reset is Lead-only). Set 0 outside a demo.
       CHRONOCASE_SIM: ${CHRONOCASE_SIM-1}
+      WEBHOOK_ALLOW_PRIVATE: ${WEBHOOK_ALLOW_PRIVATE-0}
       PORT: "4000"
       WEB_ORIGIN: http://localhost:3000
       SLA_SWEEP_MS: ${SLA_SWEEP_MS:-60000}

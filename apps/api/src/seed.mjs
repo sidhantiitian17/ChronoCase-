@@ -27,6 +27,7 @@ const at = minutes => new Date(NOW.getTime() + minutes * 60_000);
 export async function seed(prisma) {
   resetSimulation();
   await prisma.$transaction([
+    prisma.webhookDelivery.deleteMany(), prisma.webhook.deleteMany(), prisma.macro.deleteMany(), prisma.csatResponse.deleteMany(),
     prisma.caseEvent.deleteMany(), prisma.envelopeMessage.deleteMany(), prisma.envelopeParticipant.deleteMany(),
     prisma.envelopeChannel.deleteMany(), prisma.ticketComment.deleteMany(), prisma.ticket.deleteMany(),
     prisma.bookingCase.deleteMany(), prisma.user.deleteMany(), prisma.agency.deleteMany(), prisma.queue.deleteMany(),

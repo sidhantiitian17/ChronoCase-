@@ -15,6 +15,7 @@ export const DETAIL_INCLUDE = {
     include: { participants: { orderBy: { email: 'asc' } }, messages: { orderBy: { createdAt: 'asc' } } },
     orderBy: { createdAt: 'asc' },
   },
+  csat: true,
 };
 
 const iso = d => (d ? new Date(d).toISOString() : null);
@@ -64,6 +65,8 @@ export function detail(ticket, viewer, now) {
       .filter(c => staff || !c.internal)
       .map(c => ({ id: c.id, author: person(c.author), body: c.body, internal: c.internal, at: iso(c.createdAt) })),
     envelopes: staff ? ticket.envelopes.map(envelope) : [],
+    csat: ticket.csat ? { score: ticket.csat.score, comment: ticket.csat.comment, createdAt: iso(ticket.csat.createdAt) } : null,
+    csatEligible: !staff && ['RESOLVED', 'CLOSED'].includes(ticket.status) && !ticket.csat,
   };
 }
 

@@ -95,7 +95,9 @@ export default function WebhookSettings({ api }) {
         })}>{hook.active?'Pause webhook':'Resume webhook'}</button>
         <button type="button" disabled={busy} onClick={()=>openHistory(hook.id)}>View deliveries</button>
         <button type="button" disabled={busy||!hook.active} onClick={()=>mutate(async()=>{
-          await api.testWebhook(hook.id); setNotice('Test requested. Check delivery history for the outcome.'); await openHistory(hook.id);
+          const result = await api.testWebhook(hook.id);
+          setNotice(result.status==='SUCCEEDED'?'Test ping delivered.':result.status==='FAILED'?'Test ping failed. See delivery history.':'Test ping pending.');
+          await openHistory(hook.id);
         })}>Send test ping</button>
         <button type="button" disabled={busy} onClick={()=>setConfirmRemoval(hook.id)}>Remove webhook</button>
       </div>
@@ -115,9 +117,9 @@ export default function WebhookSettings({ api }) {
         {history.error && <div><p role="alert">{history.error}</p><button type="button" onClick={()=>openHistory(hook.id)}>Retry deliveries</button></div>}
         {history.items?.length===0 && <p>No deliveries yet.</p>}
         {history.items?.length>0 && <ul>{history.items.map((row,index)=><li key={row.id??index}>
-          <strong>{row.event??row.eventType??'Notification'}</strong>{' · '}{row.status??(row.ok===true?'Delivered':row.ok===false?'Failed':'Attempted')}
-          {Number.isInteger(row.httpStatus??row.statusCode)?' · HTTP '+(row.httpStatus??row.statusCode):''}
-          {(row.createdAt??row.at)?' · '+(row.createdAt??row.at):''}
+          <strong>{row.event}</strong>{' · '}{({SUCCEEDED:'Delivered',FAILED:'Failed',PENDING:'Pending'})[row.status]}
+          {row.responseStatus!=null?' · HTTP '+row.responseStatus:''}
+          {' · '}<time dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleString()}</time>
         </li>)}</ul>}
       </div>}
     </article>)}

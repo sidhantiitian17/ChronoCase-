@@ -129,6 +129,47 @@ transition that isn't allowed), 413 `PAYLOAD_TOO_LARGE` (bodies are capped at 25
 | `GET /api/tickets/:id/links`, `GET /api/tickets/:id/digest` | staff | linked contacts with scores, three-bullet case digest |
 | `GET /api/insights/themes` | Lead | top themes this week with sample tickets and week-over-week change |
 | `GET /api/export/tickets.csv` | Lead | streamed CSV of every ticket, no row cap |
+| `GET /api/macros` | staff | the organization's macros (canned replies) |
+| `POST /api/macros`, `POST /api/macros/:id`, `DELETE /api/macros/:id` | Lead | create, update, delete a macro; titles are unique per organization (409) |
+| `GET /api/tickets/:id/macros` | agent, EM | macros for this ticket's intent, filled in, best match first |
+| `POST /api/tickets/:id/macros/:macroId/apply` | agent, EM | post the macro as a reply (or an internal note); an edited `body` wins over the template |
+| `POST /api/tickets/:id/csat` | requester | rate a resolved or closed ticket 1 to 5 with an optional comment; once per ticket (409 otherwise) |
+| `GET /api/insights/csat?days=30` | Lead, EM | responses, average, distribution, average by intent family, latest low scores |
+| `GET /api/webhooks`, `POST /api/webhooks` | Lead | list; add a webhook (the signing secret is returned only once) |
+| `POST /api/webhooks/:id`, `DELETE /api/webhooks/:id` | Lead | change URL, events or pause (`active: false`); delete |
+| `GET /api/webhooks/:id/deliveries`, `POST /api/webhooks/:id/test` | Lead | last 50 deliveries with the receiver's status; send a ping and wait for it |
+
+## Macros, CSAT and webhooks
+
+**Macros.** A macro has a title, a body, an `internal` flag and a list of intents, each a full intent
+(`REFUND::PARTIAL`) or a family (`REFUND`). On a ticket, macros whose intents include the ticket's intent
+come first (`EXACT`), then those for the same family (`FAMILY`), then general macros with no intents
+(`GENERAL`); macros for other intents are not offered. Within a group, the most used come first. The
+body can use `{{requester.name}}`, `{{agency.name}}`, `{{bookingRef}}`, `{{agent.name}}`, `{{ticket.id}}`
+and `{{checkIn}}`; unknown placeholders are left as written. Applying a macro posts a normal comment
+(an internal note needs the same permission as any internal note) and the timeline names the macro.
+The demo tenant's macros live in `apps/api/seed-data/demo-tenant.json` and `npm run tenant:apply` upserts
+them by title.
+
+**CSAT.** When a ticket is RESOLVED or CLOSED, its detail has `csatEligible: true` for a requester of that
+agency. One rating per ticket; it shows as `csat` on the detail for everyone and as a public
+`CSAT_SUBMITTED` timeline entry.
+
+**Webhooks.** Each delivery is a `POST` with a JSON body (`WebhookPayload` in `packages/shared`: event,
+time, organization slug and the ticket's id, status, queue, priority, SLA band, intent, agency code,
+booking reference, version and the change reason). No ticket text is sent; receivers fetch details
+through the API. Headers: `X-ChronoCase-Event`, `X-ChronoCase-Delivery` (the delivery id, for
+de-duplication), `X-ChronoCase-Timestamp` (Unix seconds) and `X-ChronoCase-Signature`, which is
+`sha256=` plus the hex HMAC-SHA256 of `timestamp + "." + body` with the webhook's secret. Check the
+signature and reject timestamps older than five minutes.
+
+A 2xx answer counts as delivered. Anything else, a timeout (5 s) or a network error is retried twice
+(after 2 s and 10 s), and every delivery records its attempts, last status and error. URLs must be
+`https://` on a public host, and the host is resolved again before every attempt, so a webhook cannot
+reach private, loopback or cloud-metadata addresses; redirects are not followed. For a receiver on
+your own machine, start the API with `WEBHOOK_ALLOW_PRIVATE=1`, which also allows `http://`. At most 10
+webhooks per organization. Deliveries run in the API process; with several instances, move them to a
+queue (see Scaling notes).
 
 ## Problem statement checklist (backend side)
 

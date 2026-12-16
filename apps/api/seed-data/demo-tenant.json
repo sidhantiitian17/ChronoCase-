@@ -102,5 +102,62 @@
       "kind": "SYSTEM"
     }
   ],
-  "routingRulesFile": "../../../rules/routing_jdm.json"
+  "routingRulesFile": "../../../rules/routing_jdm.json",
+  "macros": [
+    {
+      "title": "Refund status update",
+      "intents": [
+        "REFUND"
+      ],
+      "internal": false,
+      "body": "Hi {{requester.name}},\n\nThanks for your patience on booking {{bookingRef}}. Your refund is with our finance team and we will confirm the amount and date here as soon as the supplier releases it.\n\n{{agent.name}}"
+    },
+    {
+      "title": "Penalty waiver requested from supplier",
+      "intents": [
+        "REFUND::SUPPLIER_PENALTY_WAIVER"
+      ],
+      "internal": false,
+      "body": "Hi {{requester.name}},\n\nWe have asked the hotel to waive the cancellation penalty on {{bookingRef}}. We will update this ticket as soon as they reply.\n\n{{agent.name}}"
+    },
+    {
+      "title": "Date change confirmed",
+      "intents": [
+        "AMENDMENT::DATE_CHANGE"
+      ],
+      "internal": false,
+      "body": "Hi {{requester.name}},\n\nThe new dates on {{bookingRef}} are confirmed with the hotel. An updated voucher will follow on this ticket.\n\n{{agent.name}}"
+    },
+    {
+      "title": "Voucher re-sent to hotel",
+      "intents": [
+        "VOUCHER_CHECKIN"
+      ],
+      "internal": false,
+      "body": "Hi {{requester.name}},\n\nWe have re-sent the voucher for {{bookingRef}} to the hotel and asked the front desk to confirm the reservation before check-in on {{checkIn}}.\n\n{{agent.name}}"
+    },
+    {
+      "title": "Supplier chased (internal)",
+      "intents": [
+        "VOUCHER_CHECKIN",
+        "REFUND"
+      ],
+      "internal": true,
+      "body": "Chased the supplier on {{bookingRef}} for {{agency.name}}. Next check in 30 minutes."
+    },
+    {
+      "title": "XML sync investigation",
+      "intents": [
+        "TECH_ISSUE::XML_SYNC"
+      ],
+      "internal": false,
+      "body": "Hi {{requester.name}},\n\nOur integration team is checking the XML sync for {{bookingRef}}. We will post the result on ticket #{{ticket.id}}.\n\n{{agent.name}}"
+    },
+    {
+      "title": "Need more details",
+      "intents": [],
+      "internal": false,
+      "body": "Hi {{requester.name}},\n\nTo move ticket #{{ticket.id}} forward, could you share the guest name and any confirmation number the hotel gave you?\n\n{{agent.name}}"
+    }
+  ]
 }
