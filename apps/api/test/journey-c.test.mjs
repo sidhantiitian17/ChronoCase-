@@ -12,7 +12,13 @@ test('seeded transferred ticket keeps its supplier and agency conversations', as
   const { body } = await h.call('elena', 'GET', '/api/tickets/90213', { status: 200, schema: TicketDetail });
   assert.equal(body.assignee.name, 'Elena Rossi');
   assert.deepEqual(body.envelopes.map(e => e.kind), ['SUPPLIER', 'AGENCY']);
-  assert.ok(body.timeline.some(e => e.message === 'Reassigned from Tariq Al-Amin to Elena Rossi'));
+  const moved = body.timeline.find(e => e.type === 'TRANSFERRED');
+  assert.match(moved.message, /^Transferred from MEA_OPS to EU_OPS, Tariq Al-Amin -> Elena Rossi/);
+  const supplier = body.envelopes.find(e => e.kind === 'SUPPLIER');
+  assert.deepEqual(supplier.participants.map(p => [p.role, p.email]),
+    [['CC', 'contracts@hotelbeds.com'], ['TO', 'reservations@jumeirah-dubai.ae']]);
+  assert.equal(supplier.messages.length, 3, 'two messages before the transfer, one after');
+  assert.deepEqual(supplier.messages.at(-1).deliveredTo, supplier.messages[0].deliveredTo, 'same recipients after transfer');
 });
 
 test('reassign and unassign never change who a side conversation reaches', async () => {

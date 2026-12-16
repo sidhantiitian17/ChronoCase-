@@ -107,13 +107,16 @@ export async function seed(prisma) {
     intent: 'AMENDMENT::DATE_CHANGE', priority: 'HIGH', status: 'OPEN', queue: 'MEA_OPS', assignee: u.tariq, requester: u.ruh, createdMinutes: -40,
     rule: ['R-101', 'R-101: MEA agency, high priority; MEA region, 1 agent(s) on shift; HIGH priority -> MEA_OPS, assigned Tariq Al-Amin (open load 2)'], events: [opened] });
 
-  // Journey C: transferred from Tariq to Elena with live supplier and agency side conversations.
+  // Journey C: already transferred (MEA_OPS, Tariq -> EU_OPS, Elena) with a live supplier conversation whose pinned
+  // TO/CC recipients did not change, plus a separate agency thread.
   const c = await ticket({ id: 90213, agency: 'LON', ref: 'TBOH-90213', dates: { lcd: at(30 * 60), checkIn: at(2 * 1440) },
     title: 'Room type mismatch, supplier contacted', intent: 'VOUCHER_CHECKIN::CHECKIN_DENIED', priority: 'HIGH', status: 'PENDING',
     queue: 'EU_OPS', assignee: u.elena, requester: u.lon, createdMinutes: -180,
     rule: ['R-103', 'R-103: EU agency, high priority; EU region, 1 agent(s) on shift; HIGH priority -> EU_OPS, assigned Elena Rossi (open load 1)'],
     events: [opened, { type: 'ENVELOPE_OPENED', message: 'Supplier side conversation opened with reservations@jumeirah-dubai.ae', actor: u.tariq },
-      { type: 'ASSIGNED', message: 'Reassigned from Tariq Al-Amin to Elena Rossi', actor: u.tariq },
+      { type: 'TRANSFERRED', message: 'Transferred from MEA_OPS to EU_OPS, Tariq Al-Amin -> Elena Rossi: London agency booking, EU desk owns it',
+        actor: u.tariq, payload: { fromQueue: 'MEA_OPS', toQueue: 'EU_OPS', fromAssigneeId: u.tariq.id, toAssigneeId: u.elena.id } },
+      { type: 'ENVELOPE_MESSAGE', message: 'Supplier side conversation: follow-up sent after transfer', actor: u.elena },
       { type: 'STATUS_CHANGED', visibility: 'PUBLIC', message: 'Status OPEN -> PENDING', actor: u.elena }] });
   const supplierRecipients = ['reservations@jumeirah-dubai.ae', 'contracts@hotelbeds.com'];
   await prisma.envelopeChannel.create({ data: {
@@ -122,6 +125,7 @@ export async function seed(prisma) {
     messages: { create: [
       { fromEmail: routingAddress('c90213sup1'), body: 'Guest was given a standard room; booking shows deluxe sea view. Please confirm the upgrade.', deliveredToList: supplierRecipients, createdAt: at(-170) },
       { fromEmail: supplierRecipients[0], body: 'Checking with the front office, will revert within the hour.', deliveredToList: [routingAddress('c90213sup1')], createdAt: at(-120) },
+      { fromEmail: routingAddress('c90213sup1'), body: 'Following up after the transfer to our EU desk: can you confirm the deluxe sea view room for tonight?', deliveredToList: supplierRecipients, createdAt: at(-90) },
     ] },
   } });
   await prisma.envelopeChannel.create({ data: {

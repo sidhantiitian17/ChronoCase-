@@ -37,6 +37,8 @@ services:
       # Demo Simulation drawer (move the clock, add outages; reset is Lead-only). Set 0 outside a demo.
       CHRONOCASE_SIM: ${CHRONOCASE_SIM-1}
       WEBHOOK_ALLOW_PRIVATE: ${WEBHOOK_ALLOW_PRIVATE-0}
+      SUPPLIER_PORTAL_REPLIES: ${SUPPLIER_PORTAL_REPLIES-1}
+      SUPPLIER_LINK_TTL_HOURS: ${SUPPLIER_LINK_TTL_HOURS-168}
       PORT: "4000"
       WEB_ORIGIN: http://localhost:3000
       SLA_SWEEP_MS: ${SLA_SWEEP_MS:-60000}

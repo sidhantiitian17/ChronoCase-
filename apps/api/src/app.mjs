@@ -19,6 +19,7 @@ import { orgConfig, calendarsOf, queueExists, regionExists } from './tenant.mjs'
 import { seed } from './seed.mjs';
 import { TICKET_INCLUDE, DETAIL_INCLUDE, summary, detail, userPublic, routingAddress } from './present.mjs';
 import { registerWorkspace } from './workspace.mjs';
+import { registerSupplierLinks } from './supplier.mjs';
 
 const STAFF_ROLES = ['AGENT', 'ESCALATION_MANAGER'];
 
@@ -71,13 +72,15 @@ const liveReason = route => route === '/api/tickets' ? 'created' : route.startsW
  * @param {boolean|string} [opts.trustProxy] honour X-Forwarded-For from a known proxy
  */
 export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://localhost:3000', logger = false,
-  loginLimit = { perIp: 60, perEmail: 20, windowMs: 60_000 }, hsts = false, trustProxy = false, simulation = false, webhooks = {} }) {
+  loginLimit = { perIp: 60, perEmail: 20, windowMs: 60_000 }, hsts = false, trustProxy = false, simulation = false, webhooks = {}, supplierLinks = {} }) {
   if (!jwtSecret || jwtSecret.length < 32) throw new Error('JWT_SECRET is required (at least 32 characters; try: openssl rand -hex 32)');
   if (/^<|generate|change.?me|placeholder/i.test(jwtSecret)) throw new Error('JWT_SECRET still holds the .env.example placeholder; set a real value (openssl rand -hex 32)');
   const app = Fastify({
     logger,
     trustProxy,
     bodyLimit: 256 * 1024,
+    // Supplier reply links carry a signed token in the path (about 160 characters); the default limit is 100.
+    maxParamLength: 512,
     // Keep a caller's X-Request-Id when it is safe to log, otherwise make one; it is returned on every response.
     genReqId: req => { const given = req.headers['x-request-id']; return typeof given === 'string' && SAFE_REQUEST_ID.test(given) ? given : randomUUID(); },
   });
@@ -612,6 +615,9 @@ export async function buildApp({ prisma, clock, jwtSecret, webOrigin = 'http://l
   await registerEngines(app, { prisma, clock, authenticate: req => currentUser(req) });
   // Macros, CSAT and webhooks.
   await registerWorkspace(app, { prisma, clock, bus, currentUser, visibleTicket, event, respond, parse, require, ticketId, webhooks });
+  // Supplier reply links: one signed, expiring link per supplier recipient (no session; replies need repliesEnabled).
+  registerSupplierLinks(app, { prisma, clock, jwtSecret, currentUser, visibleTicket, event, require, parse, publish: publishTicket,
+    repliesEnabled: supplierLinks.repliesEnabled === true, ttlHours: supplierLinks.ttlHours ?? 168 });
   return app;
 }
 

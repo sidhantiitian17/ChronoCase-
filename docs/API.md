@@ -139,6 +139,9 @@ transition that isn't allowed), 413 `PAYLOAD_TOO_LARGE` (bodies are capped at 25
 | `GET /api/webhooks`, `POST /api/webhooks` | Lead | list; add a webhook (the signing secret is returned only once) |
 | `POST /api/webhooks/:id`, `DELETE /api/webhooks/:id` | Lead | change URL, events or pause (`active: false`); delete |
 | `GET /api/webhooks/:id/deliveries`, `POST /api/webhooks/:id/test` | Lead | last 50 deliveries with the receiver's status; send a ping and wait for it |
+| `POST /api/envelopes/:id/supplier-links` | Agent, EM, Lead | signed reply links for each pinned recipient of a supplier side conversation (`SupplierLinks`) |
+| `GET /api/supplier/threads/:token` | link holder, no sign-in | that one thread: subject, booking reference, pinned recipients, messages, `canReply` (`SupplierThread`) |
+| `POST /api/supplier/threads/:token/messages` | link holder, no sign-in | `{ body }`, 1 to 5,000 characters; 201 with the thread; 403 when replies are off, 409 when closed, 429 over 20 a minute |
 
 ## Macros, CSAT and webhooks
 
@@ -172,13 +175,24 @@ your own machine, start the API with `WEBHOOK_ALLOW_PRIVATE=1`, which also allow
 webhooks per organization. Deliveries run in the API process; with several instances, move them to a
 queue (see Scaling notes).
 
+**Supplier reply links.** A supplier side conversation can hand each pinned recipient a link to a
+page that shows only that thread. The token is `v1.<payload>.<signature>`: the payload names the
+participant, the envelope and the expiry, and the signature is an HMAC-SHA256 with a key derived from
+`JWT_SECRET`, so no token is stored. A link works only while its recipient is still pinned on a
+supplier conversation and before it expires (`SUPPLIER_LINK_TTL_HOURS`, default 168). A wrong,
+tampered, foreign or expired token is always a plain 404, so a link reveals nothing about other
+tickets. A reply is stored as a normal side-conversation message from that recipient, delivered to the
+routing address, appears in the ticket timeline and pushes a live update to staff. Recipients never
+change. `SUPPLIER_PORTAL_REPLIES=0` makes every link read-only; the public preview runs that way. Token
+paths are redacted in the request log, and responses carry `Cache-Control: no-store`.
+
 ## Problem statement checklist (backend side)
 
 | Problem | What the API does | Where |
 |---|---|---|
 | 1 Context-rich tickets | title, description, agency, TBOH, priority, two-level intent, check-in and LCD; links by booking reference within one agency (OCR-style O→0, I/l→1 cleanup on the number only) and by same-agency similarity; timeline of status, assignment, links, escalations | `POST /api/tickets`, `packages/engines` resolver and intent |
 | 2 Routing and ownership | GoRules ZEN decision table on region + priority + agents on shift; rule ID and reason stored and shown to staff; assign, reassign, unassign, transfer; triage, my queue, region, intent and linked-case views | `rules/routing_jdm.json`, `apps/api/src/routing.mjs` |
-| 3 Side conversations | supplier and agency envelopes with explicit pinned recipients and a routing address; recipients never change on transfer or reassignment; internal notes vs public replies | envelopes, comments |
+| 3 Side conversations | supplier and agency envelopes with explicit pinned recipients and a routing address; recipients never change on transfer or reassignment; internal notes vs public replies; signed reply links let a supplier answer in the thread without an account | envelopes, comments, `apps/api/src/supplier.mjs` |
 | 4 Travel-aware SLA and escalation | slack = time to LCD or check-in minus regional closed days, desk outages, Finance/DMC reserve and priority reserve; HEALTHY, AT_RISK, BREACHED; Q-score ordering; auto-escalation at 30 min slack or less; manual escalate and claim | `packages/shared` calendars, `apps/api/src/sla.mjs`, `sweep.mjs` |
 | 5 Insight loop | c-TF-IDF themes per intent, week over week, sample tickets, suggested bug link, case digest | `packages/engines` insights |
 | 6 Data access | PostgreSQL persistence; streamed COPY export with no row cap (55,010 rows in about half a second on the demo seed); closed tickets older than 90 days are copied to ZSTD Parquet with DuckDB (source rows kept) | `packages/engines` export and `scripts/archive_parquet.py` |
