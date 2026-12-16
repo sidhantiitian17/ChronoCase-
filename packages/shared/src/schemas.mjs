@@ -1,7 +1,7 @@
 // Runtime schemas for every request and response body. Both apps import these.
 import { z } from 'zod';
 import { ROLES, STATUSES, PRIORITIES, SLA_STATES, AGENCY_TIERS, QUEUE_KINDS, INTENTS,
-  INTENT_SOURCES, ENVELOPE_KINDS, PARTICIPANT_ROLES, VISIBILITY, EVENT_TYPES } from './enums.mjs';
+  INTENT_SOURCES, ENVELOPE_KINDS, PARTICIPANT_ROLES, VISIBILITY, EVENT_TYPES, WEBHOOK_EVENTS } from './enums.mjs';
 
 const iso = z.string().datetime({ offset: true });
 const email = z.string().email();
@@ -121,6 +121,9 @@ export const Envelope = z.object({
   messages: z.array(EnvelopeMessage),
 });
 
+/** A requester's satisfaction rating, given once after the ticket is resolved or closed. */
+export const CsatInfo = z.object({ score: z.number().int().min(1).max(5), comment: z.string(), createdAt: iso });
+
 export const TicketDetail = TicketSummary.extend({
   description: z.string(),
   checkIn: iso.nullable(),
@@ -131,6 +134,8 @@ export const TicketDetail = TicketSummary.extend({
   timeline: z.array(TimelineEntry), // requesters get PUBLIC entries only
   comments: z.array(Comment), // requesters get non-internal comments only
   envelopes: z.array(Envelope), // empty for requesters
+  csat: CsatInfo.nullable().default(null), // the rating, once given
+  csatEligible: z.boolean().default(false), // true only for a requester on a resolved or closed, unrated ticket
 });
 
 // Lists are paged: `total` counts every match, `nextOffset` is null on the last page. Bulk access goes
@@ -221,3 +226,54 @@ export const OrgConfig = z.object({
 });
 
 export const Readiness = z.object({ ok: z.boolean(), checks: z.object({ database: z.boolean(), shuttingDown: z.boolean() }) });
+
+// ---- Macros: canned replies with intent-aware suggestions -------------------------------------
+// Placeholders filled when a macro is suggested for a ticket: {{requester.name}}, {{agency.name}},
+// {{bookingRef}}, {{agent.name}}, {{ticket.id}}, {{checkIn}}. Unknown placeholders stay as written.
+const macroIntent = z.union([z.enum(INTENTS), z.enum(INTENTS.map(i => i.split('::')[0]).filter((f, i, a) => a.indexOf(f) === i))]);
+export const MacroInput = z.object({
+  title: z.string().trim().min(1).max(120),
+  body: z.string().trim().min(1).max(5000),
+  intents: z.array(macroIntent).max(20).default([]), // full intents or families; empty = general, offered on every ticket
+  internal: z.boolean().default(false), // posts as an internal note
+});
+export const MacroUpdate = MacroInput.partial();
+export const Macro = z.object({ id: z.string(), title: z.string(), body: z.string(), intents: z.array(z.string()), internal: z.boolean(),
+  usageCount: z.number().int(), updatedAt: iso });
+export const MacroList = z.object({ items: z.array(Macro) });
+export const MACRO_MATCHES = ['EXACT', 'FAMILY', 'GENERAL'];
+export const MacroSuggestion = Macro.extend({ rendered: z.string(), match: z.enum(MACRO_MATCHES) });
+export const MacroSuggestions = z.object({ items: z.array(MacroSuggestion) }); // best match first
+export const ApplyMacroInput = z.object({ body: z.string().min(1).max(5000).optional(), internal: z.boolean().optional() });
+
+// ---- CSAT ---------------------------------------------------------------------------------------
+export const CsatInput = z.object({ score: z.number().int().min(1).max(5), comment: z.string().trim().max(1000).default('') });
+export const CsatQuery = z.object({ days: z.coerce.number().int().min(1).max(365).default(30) });
+export const CsatInsights = z.object({
+  from: iso, to: iso,
+  responses: z.number().int(),
+  average: z.number().nullable(), // one decimal; null with no responses
+  distribution: z.object({ 1: z.number().int(), 2: z.number().int(), 3: z.number().int(), 4: z.number().int(), 5: z.number().int() }),
+  byIntent: z.array(z.object({ intent: z.string(), responses: z.number().int(), average: z.number() })), // by intent family
+  lowScores: z.array(z.object({ ticketId: z.number().int(), title: z.string(), score: z.number().int(), comment: z.string(), intent: z.string(), at: iso })),
+});
+
+// ---- Webhooks -------------------------------------------------------------------------------------
+// Each delivery is a POST of WebhookPayload with headers X-ChronoCase-Event, X-ChronoCase-Delivery,
+// X-ChronoCase-Timestamp (unix seconds) and X-ChronoCase-Signature: sha256=<hex HMAC of "timestamp.body">.
+export const WebhookInput = z.object({ url: z.string().url().max(500), events: z.array(z.enum(WEBHOOK_EVENTS)).min(1).default([...WEBHOOK_EVENTS]) });
+export const WebhookUpdate = z.object({ url: z.string().url().max(500).optional(), events: z.array(z.enum(WEBHOOK_EVENTS)).min(1).optional(), active: z.boolean().optional() });
+export const DELIVERY_STATUSES = ['PENDING', 'SUCCEEDED', 'FAILED'];
+export const WebhookDelivery = z.object({ id: z.string(), event: z.string(), status: z.enum(DELIVERY_STATUSES), attempts: z.number().int(),
+  responseStatus: z.number().int().nullable(), error: z.string().nullable(), ticketId: z.number().int().nullable(), createdAt: iso, deliveredAt: iso.nullable() });
+export const Webhook = z.object({ id: z.string(), url: z.string(), events: z.array(z.enum(WEBHOOK_EVENTS)), active: z.boolean(), createdAt: iso,
+  lastDelivery: WebhookDelivery.nullable() });
+export const WebhookList = z.object({ items: z.array(Webhook) });
+// The signing secret (field `secret`) is returned only here, once, when the webhook is created.
+export const WebhookCreated = z.object({ webhook: Webhook, ['secret']: z.string() });
+export const WebhookDeliveries = z.object({ items: z.array(WebhookDelivery) }); // newest first, last 50
+export const WebhookPayload = z.object({
+  id: z.string(), event: z.enum([...WEBHOOK_EVENTS, 'ping']), occurredAt: iso, organization: z.string(),
+  ticket: z.object({ id: z.number().int(), status: z.enum(STATUSES), queue: z.string(), priority: z.enum(PRIORITIES), slaState: z.enum(SLA_STATES),
+    intent: z.string(), agency: z.string(), bookingRef: z.string(), version: z.number().int(), reason: z.string() }).nullable(),
+});

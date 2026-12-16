@@ -88,6 +88,13 @@ is in [docs/DEMO-SCRIPT.md](docs/DEMO-SCRIPT.md).
 Measured numbers come from our integration runs on synthetic data (55,010 tickets, a laptop-class container), not from a
 production benchmark. Evidence for each journey is in [docs/frontend-demo-runbook.md](docs/frontend-demo-runbook.md).
 
+**Stretch goals built:** live queue updates over Server-Sent Events with polling as the fallback;
+**macros** (canned replies) that are suggested by the ticket's intent (exact intent first, then its
+family, then general replies) and filled in with the requester, booking and agent; **CSAT**, where the
+requester rates a resolved ticket once and the Lead and Escalation Manager see the average,
+distribution, scores by intent and the low scores; and signed **webhooks** on `ticket.created` and
+`ticket.updated`, with three attempts and a delivery log ([API.md](docs/API.md#macros-csat-and-webhooks)).
+
 **Not built (stated honestly):** production sign-in, sending real email, self-serve sign-up for new
 companies, and billing. The API already has an `Organization` above agencies and scopes every query
 to it, and it pushes ticket changes over Server-Sent Events ([API.md](docs/API.md)); the demo seeds one
@@ -102,7 +109,8 @@ The organisers asked us to state these:
 1. **Demo login, not a real identity provider.** Sign-in is by email only and returns a 12-hour signed
    token. Roles are enforced on the server. SSO/OIDC is on the [product roadmap](docs/PRODUCT.md).
 2. **Simulated availability and regional calendars.** Agent shifts, regional weekends and holidays,
-   and outages are synthetic. A frozen demo clock can be moved from a staff-only simulation panel.
+   and outages are synthetic. A frozen demo clock can be moved from a staff-only simulation panel,
+   which works only when the API runs with `CHRONOCASE_SIM=1` (the demo setup sets it; production leaves it off).
 3. **Intent = rules first, then lightweight ML.** Weighted phrase rules decide clear cases, and the rest
    go to the nearest labelled example by sentence embedding (FastEmbed `bge-small-en-v1.5`, on CPU). The
    result says which method decided, and staff can override it. If the model can't be downloaded, a hashed

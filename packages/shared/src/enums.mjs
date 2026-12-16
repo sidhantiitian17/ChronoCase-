@@ -50,4 +50,8 @@ export const EVENT_TYPES = /** @type {const} */ ([
   'ENVELOPE_OPENED',
   'ENVELOPE_MESSAGE',
   'SLA_CHANGED',
+  'CSAT_SUBMITTED',
 ]);
+
+/** Ticket events a webhook can subscribe to. */
+export const WEBHOOK_EVENTS = /** @type {const} */ (['ticket.created', 'ticket.updated']);

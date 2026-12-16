@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { ZenEngine } from '@gorules/zen-engine';
 import { z } from 'zod';
-import { SYSTEM_QUEUES, RegionConfig, QueueConfig, Branding } from '@chronocase/shared';
+import { SYSTEM_QUEUES, RegionConfig, QueueConfig, Branding, MacroInput } from '@chronocase/shared';
 import { organizationPublic } from './present.mjs';
 
 const engine = new ZenEngine();
@@ -58,10 +58,11 @@ export const TenantConfig = z.object({
   regions: z.array(RegionConfig).default([]),
   queues: z.array(QueueConfig.partial({ kind: true })).default([]),
   routingRules: z.record(z.string(), z.unknown()).nullable().default(null),
+  macros: z.array(MacroInput).max(200).default([]), // canned replies, upserted by title
 }).passthrough();
 
 export async function upsertTenant(db, input) {
-  const { organization: o, regions, queues, routingRules } = TenantConfig.parse(input);
+  const { organization: o, regions, queues, routingRules, macros } = TenantConfig.parse(input);
   if (routingRules) engine.createDecision(Buffer.from(JSON.stringify(routingRules))); // a broken table fails here, not on the first ticket
   const b = o.branding ?? {};
   const data = { slug: o.slug, name: o.name, productName: b.productName ?? 'ChronoCase', logoUrl: b.logoUrl ?? null,
@@ -79,6 +80,11 @@ export async function upsertTenant(db, input) {
     await db.queue.upsert({ where: { organizationId_code: { organizationId: org.id, code: q.code } },
       create: { organizationId: org.id, code: q.code, name: q.name, kind, sortOrder: q.sortOrder },
       update: { name: q.name, kind, sortOrder: q.sortOrder } });
+  }
+  for (const m of macros) {
+    const row = { body: m.body, intents: m.intents, internal: m.internal };
+    await db.macro.upsert({ where: { organizationId_title: { organizationId: org.id, title: m.title } },
+      create: { organizationId: org.id, title: m.title, ...row }, update: row });
   }
   return org;
 }

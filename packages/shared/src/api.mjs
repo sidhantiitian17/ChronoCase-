@@ -28,4 +28,21 @@ export const API = Object.freeze({
   ready: { method: 'GET', path: '/api/ready' }, // -> Readiness (503 while the database is unreachable or the server is stopping)
   eventsTicket: { method: 'POST', path: '/api/events/ticket' }, // -> EventsTicket (60 s token for EventSource)
   events: { method: 'GET', path: '/api/events' }, // text/event-stream of LiveEvent; ?ticket= or Authorization header
+  // Macros (canned replies). Staff use them; the Lead manages them.
+  macros: { method: 'GET', path: '/api/macros' }, // -> MacroList (staff)
+  createMacro: { method: 'POST', path: '/api/macros' }, // MacroInput -> Macro (201, Lead)
+  updateMacro: { method: 'POST', path: '/api/macros/:id' }, // MacroUpdate -> Macro (Lead)
+  deleteMacro: { method: 'DELETE', path: '/api/macros/:id' }, // -> 204 (Lead)
+  ticketMacros: { method: 'GET', path: '/api/tickets/:id/macros' }, // -> MacroSuggestions (staff; filled in for the ticket, best match first)
+  applyMacro: { method: 'POST', path: '/api/tickets/:id/macros/:macroId/apply' }, // ApplyMacroInput -> TicketDetail (posts the reply)
+  // CSAT: the requester rates a resolved or closed ticket once.
+  csat: { method: 'POST', path: '/api/tickets/:id/csat' }, // CsatInput -> TicketDetail (409 if rated already or not resolved)
+  csatInsights: { method: 'GET', path: '/api/insights/csat' }, // CsatQuery -> CsatInsights (Lead and Escalation Manager)
+  // Webhooks: signed POSTs on ticket.created and ticket.updated (Lead only).
+  webhooks: { method: 'GET', path: '/api/webhooks' }, // -> WebhookList
+  createWebhook: { method: 'POST', path: '/api/webhooks' }, // WebhookInput -> WebhookCreated (201; the secret is shown once)
+  updateWebhook: { method: 'POST', path: '/api/webhooks/:id' }, // WebhookUpdate -> Webhook
+  deleteWebhook: { method: 'DELETE', path: '/api/webhooks/:id' }, // -> 204
+  webhookDeliveries: { method: 'GET', path: '/api/webhooks/:id/deliveries' }, // -> WebhookDeliveries
+  testWebhook: { method: 'POST', path: '/api/webhooks/:id/test' }, // -> WebhookDelivery (sends a ping and waits for it)
 });
