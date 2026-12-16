@@ -1,0 +1,39 @@
+{
+  "contentType": "application/vnd.gorules.decision",
+  "nodes": [
+    { "id": "request", "type": "inputNode", "name": "Ticket", "position": { "x": 80, "y": 200 } },
+    {
+      "id": "routing",
+      "type": "decisionTableNode",
+      "name": "Queue routing",
+      "position": { "x": 380, "y": 200 },
+      "content": {
+        "hitPolicy": "first",
+        "inputs": [
+          { "id": "in_avail", "name": "Agents on shift in region", "field": "agentsOnShift" },
+          { "id": "in_region", "name": "Region", "field": "region" },
+          { "id": "in_priority", "name": "Priority", "field": "priority" }
+        ],
+        "outputs": [
+          { "id": "out_queue", "name": "Queue", "field": "queue" },
+          { "id": "out_rule", "name": "Rule", "field": "ruleId" },
+          { "id": "out_skill", "name": "Skill", "field": "skill" },
+          { "id": "out_why", "name": "Why", "field": "why" }
+        ],
+        "rules": [
+          { "_id": "r100", "in_avail": "0", "in_region": "", "in_priority": "", "out_queue": "\"TRIAGE\"", "out_rule": "\"R-100\"", "out_skill": "\"\"", "out_why": "\"no agent on shift in the agency's region\"" },
+          { "_id": "r101", "in_avail": "", "in_region": "\"MEA\"", "in_priority": "\"URGENT\",\"HIGH\"", "out_queue": "\"MEA_OPS\"", "out_rule": "\"R-101\"", "out_skill": "\"priority\"", "out_why": "\"MEA agency, high priority\"" },
+          { "_id": "r102", "in_avail": "", "in_region": "\"MEA\"", "in_priority": "", "out_queue": "\"MEA_OPS\"", "out_rule": "\"R-102\"", "out_skill": "\"\"", "out_why": "\"MEA agency\"" },
+          { "_id": "r103", "in_avail": "", "in_region": "\"EU\"", "in_priority": "\"URGENT\",\"HIGH\"", "out_queue": "\"EU_OPS\"", "out_rule": "\"R-103\"", "out_skill": "\"priority\"", "out_why": "\"EU agency, high priority\"" },
+          { "_id": "r104", "in_avail": "", "in_region": "\"EU\"", "in_priority": "", "out_queue": "\"EU_OPS\"", "out_rule": "\"R-104\"", "out_skill": "\"\"", "out_why": "\"EU agency\"" },
+          { "_id": "r199", "in_avail": "", "in_region": "", "in_priority": "", "out_queue": "\"TRIAGE\"", "out_rule": "\"R-199\"", "out_skill": "\"\"", "out_why": "\"no rule matched\"" }
+        ]
+      }
+    },
+    { "id": "result", "type": "outputNode", "name": "Route", "position": { "x": 700, "y": 200 } }
+  ],
+  "edges": [
+    { "id": "e1", "sourceId": "request", "targetId": "routing", "type": "edge" },
+    { "id": "e2", "sourceId": "routing", "targetId": "result", "type": "edge" }
+  ]
+}

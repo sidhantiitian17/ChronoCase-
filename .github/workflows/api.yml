@@ -1,0 +1,83 @@
+name: ChronoCase API
+
+on:
+  push:
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Scan the pushed commits
+        env:
+          BEFORE: ${{ github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          from="${BASE:-$BEFORE}"
+          if [ -z "$from" ] || [ "$from" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$from" 2>/dev/null; then
+            from="$(git merge-base HEAD origin/main 2>/dev/null || git rev-list --max-parents=0 HEAD | tail -1)"
+          fi
+          scripts/secret-scan.sh "$from..HEAD"
+
+  api-tests:
+    name: Shared, API and engine tests (Postgres 16)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          # Throwaway CI database on the runner only: trust auth, so no password exists anywhere.
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: chronocase_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres@localhost:5432/chronocase_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Shared contract tests
+        working-directory: packages/shared
+        run: npm ci && npm test
+      - name: API tests
+        working-directory: apps/api
+        env:
+          CHRONOCASE_EMBEDDER: hash
+        run: |
+          (cd ../../packages/engines && npm ci)
+          npm ci
+          npx prisma db push --skip-generate
+          npx prisma generate
+          npm test
+      - name: Engine tests (hash embedder, offline)
+        working-directory: packages/engines
+        env:
+          CHRONOCASE_EMBEDDER: hash
+        run: |
+          npm ci
+          node --test --test-concurrency=1 src/*.test.mjs test/*.test.mjs

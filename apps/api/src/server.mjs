@@ -1,0 +1,63 @@
+import { PrismaClient } from '@prisma/client';
+import { buildApp } from './app.mjs';
+import { makeClock } from './clock.mjs';
+
+const env = process.env;
+const prisma = new PrismaClient();
+const app = await buildApp({
+  prisma,
+  clock: makeClock(env.CLOCK_NOW),
+  jwtSecret: process.env.JWT_SECRET, // required: buildApp refuses to start without it
+  webOrigin: env.WEB_ORIGIN ?? 'http://localhost:3000', // comma separated list of browser origins
+  hsts: env.HSTS === '1', // only when served over HTTPS
+  trustProxy: env.TRUST_PROXY === '1', // only behind a reverse proxy you control
+  simulation: env.CHRONOCASE_SIM === '1', // demo Simulation drawer writes; off in production
+  loginLimit: { perIp: Number(env.LOGIN_LIMIT_PER_IP ?? 60), perEmail: Number(env.LOGIN_LIMIT_PER_EMAIL ?? 20), windowMs: 60_000 },
+  // Structured JSON logs (pino) with the request id on every line. Tokens and the events ticket are never logged.
+  logger: {
+    level: env.LOG_LEVEL ?? 'info',
+    redact: ['req.headers.authorization', 'req.headers.cookie'],
+    serializers: {
+      req: req => ({ id: req.id, method: req.method, url: req.url.split('?')[0], ip: req.ip }),
+    },
+  },
+});
+
+// Keep stored SLA bands current and auto-escalate breaches (deck: <= 0.5h BREACHED + auto-escalate).
+const SWEEP_MS = Number(env.SLA_SWEEP_MS ?? 60_000);
+let sweeping = null;
+const runSweep = () => {
+  if (sweeping) return sweeping; // never overlap two sweeps
+  sweeping = app.sweep().catch(err => app.log.error({ err }, 'SLA sweep failed')).finally(() => { sweeping = null; });
+  return sweeping;
+};
+await runSweep();
+const timer = setInterval(runSweep, SWEEP_MS);
+timer.unref();
+
+await app.listen({ port: Number(env.PORT ?? 4000), host: env.HOST ?? '0.0.0.0' });
+app.log.info({ clockFrozenAt: env.CLOCK_NOW || null }, 'ChronoCase API ready');
+
+// Graceful shutdown: stop taking work, let in-flight requests and the current sweep finish, close the
+// live streams, disconnect from the database. A second signal or a 10 s stall exits at once.
+let stopping = false;
+async function shutdown(signal) {
+  if (stopping) process.exit(1);
+  stopping = true;
+  app.log.info({ signal }, 'shutting down');
+  const force = setTimeout(() => { app.log.error('shutdown took too long; exiting'); process.exit(1); }, 10_000);
+  force.unref();
+  clearInterval(timer);
+  app.markShuttingDown();
+  try {
+    await sweeping;
+    await app.close();
+    await prisma.$disconnect();
+    process.exit(0);
+  } catch (err) {
+    app.log.error({ err }, 'shutdown failed');
+    process.exit(1);
+  }
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

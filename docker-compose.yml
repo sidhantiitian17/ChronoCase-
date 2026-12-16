@@ -1,0 +1,66 @@
+# ChronoCase full stack: PostgreSQL 16 + Fastify/Prisma API + Next.js web workbench.
+# Credentials and secrets come from your local .env (copy .env.example and fill it in); nothing secret is committed.
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-chronocase}
+    # Published on loopback only, for running the API on the host instead (README, manual run).
+    ports:
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    volumes:
+      - chronocase-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    restart: unless-stopped
+    stop_grace_period: 15s
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:4000:4000"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:?set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-chronocase}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      CLOCK_NOW: ${CLOCK_NOW-2026-12-17T08:00:00.000Z}
+      # Demo Simulation drawer (move the clock, add outages; reset is Lead-only). Set 0 outside a demo.
+      CHRONOCASE_SIM: ${CHRONOCASE_SIM-1}
+      PORT: "4000"
+      WEB_ORIGIN: http://localhost:3000
+      SLA_SWEEP_MS: ${SLA_SWEEP_MS:-60000}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Offline fallback embedder so the container needs no model download; remove this line to enable FastEmbed.
+      CHRONOCASE_EMBEDDER: ${CHRONOCASE_EMBEDDER-hash}
+      SEED_BULK: ${SEED_BULK:-0}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+    restart: unless-stopped
+    network_mode: "service:api"
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      CHRONOCASE_API_ORIGIN: http://127.0.0.1:4000
+
+volumes:
+  chronocase-db:
