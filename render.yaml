@@ -1,0 +1,34 @@
+services:
+  - type: web
+    name: chronocase-g14-demo-api
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./docker/api.Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/ready
+    autoDeployTrigger: 'off'
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: chronocase-g14-demo-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CHRONOCASE_EMBEDDER
+        value: hash
+      - key: SEED_BULK
+        value: '1'
+      - key: CLOCK_NOW
+        value: '2026-12-17T08:00:00Z'
+      - key: CHRONOCASE_SIM
+        value: '0'
+      - key: HSTS
+        value: '1'
+
+databases:
+  - name: chronocase-g14-demo-db
+    plan: free
+    region: oregon
+    postgresMajorVersion: '16'
+    ipAllowList: []
