@@ -127,6 +127,7 @@ transition that isn't allowed), 413 `PAYLOAD_TOO_LARGE` (bodies are capped at 25
 | `GET /api/engines/health` | signed in | which embedder is active (FastEmbed or the offline fallback) |
 | `POST /api/intent/suggest`, `POST /api/link/preview` | requester, agent | intent suggestion and link preview while typing |
 | `GET /api/tickets/:id/links`, `GET /api/tickets/:id/digest` | staff | linked contacts with scores, three-bullet case digest |
+| `GET /api/tickets/:id/intent-suggestion` | staff | intent suggested again from the title, description, the 10 newest requester-visible comments and the 10 newest side-conversation messages (internal notes are not read); `changed` says whether it differs from the current intent |
 | `GET /api/insights/themes` | Lead | top themes this week with sample tickets and week-over-week change |
 | `GET /api/export/tickets.csv` | Lead | streamed CSV of every ticket, no row cap |
 | `GET /api/macros` | staff | the organization's macros (canned replies) |

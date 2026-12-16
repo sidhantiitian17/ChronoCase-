@@ -33,8 +33,8 @@ reference design PDF only where the deck is silent. The original Node + SQLite d
   booking becomes a ticket under it, so the third refund contact arrives linked to the first two and
   carries a repeat count. References never link across agencies, because the key includes the agency.
 - **Booking reference cleanup.** `TBOH-` followed by digits; OCR slips (O to 0, I or l to 1) are fixed
-  only in the numeric part. Similarity linking (FastEmbed bge-small, 0.82 auto and 0.65 suggest, same
-  agency, 14 days) joins a new contact to an existing case provisionally; the timeline records the link
+  only in the numeric part. Similarity linking (same agency, 14 days; FastEmbed bge-small at 0.82 auto and
+  0.65 suggest, or the offline hashed embedder at 0.6 and 0.3) joins a new contact to an existing case provisionally; the timeline records the link
   type and score. Thresholds stay provisional until checked on labelled examples. Where the model can't
   be downloaded, a hash n-gram embedder takes over and `/api/engines/health` says so.
 - **Backward-pass slack.** `slack = (min(LCD, check-in) - now) - holiday - dependency - priority`,

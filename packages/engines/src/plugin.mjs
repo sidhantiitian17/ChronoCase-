@@ -114,6 +114,23 @@ export async function registerEngines(app, { prisma, clock = () => new Date(), j
     return r;
   }));
 
+  // Re-suggest intent once the conversation has moved on: title, description, then the newest
+  // requester-visible comments and side-conversation messages (staff only, agency-scoped).
+  app.get('/api/tickets/:id/intent-suggestion', wrap(async req => {
+    const user = await currentUser(req);
+    staff(user);
+    const t = await ticketFor(user, req.params.id);
+    const [comments, messages] = await Promise.all([
+      prisma.ticketComment.findMany({ where: { ticketId: t.id, internal: false }, orderBy: { createdAt: 'desc' }, take: 10, select: { body: true } }),
+      prisma.envelopeMessage.findMany({ where: { envelope: { ticketId: t.id } }, orderBy: { createdAt: 'desc' }, take: 10, select: { body: true } }),
+    ]);
+    const conversation = [...comments, ...messages].map(m => m.body).join('. ');
+    const text = `${t.title}. ${t.description}. ${conversation}`.slice(0, 5000);
+    const r = await classifyIntent(text);
+    return { ticketId: t.id, current: t.intent, ...r, changed: r.code !== t.intent,
+      sources: { comments: comments.length, envelopeMessages: messages.length } };
+  }));
+
   app.post('/api/link/preview', wrap(async req => {
     const user = await currentUser(req);
     need(user, 'ticket:create');
