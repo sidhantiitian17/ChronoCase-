@@ -1,6 +1,6 @@
 # ChronoCase web
 
-A Next.js workbench with two modes. **Synthetic fixture** runs without a backend and keeps state in the browser. **Live API** uses Fastify and Postgres with synthetic, passwordless demo accounts. The existing root demo is unchanged. Do not deploy demo authentication as a production app.
+A Next.js workbench with two modes. **Synthetic fixture** runs without a backend and keeps state in the browser. **Live API** uses Fastify and Postgres with synthetic, passwordless demo accounts. The [hosted judging demo](https://chronocase-g14.vercel.app/) uses synthetic data only. Demo authentication is not for production or real customer data.
 
 Install with `npm ci`; run `npm test`, then `npm run dev -- --hostname 127.0.0.1 --port 3101`. For the browser check run `npx playwright install chromium` once, then `npm run test:browser` (or set `CHROME_PATH` to a local Chromium executable).
 
@@ -9,7 +9,7 @@ In Dubai agency mode create a refund ticket. Verify that it links to 77417 and 7
 Journey C uses synthetic ticket 88301: record a supplier message preview, transfer the ticket from MEA Ops to Supplier disputes, and verify the supplier TO/CC and saved recipient snapshot stay unchanged while the agency thread stays separate. No messages are sent. Requesters do not see the side-conversation fixture.
 
 ## Live API mode
-Select **Live API** to use the shared runtime schemas and the local Next.js API proxy. Start the Fastify branch separately; set `CHRONOCASE_API_ORIGIN` to its loopback origin (default `http://127.0.0.1:4000`) before both building and running this app. From a clean joint checkout, install dependencies in `packages/shared`, `packages/engines`, and `apps/api` before API generation and seeding. Use the backend [API setup and account reference](https://github.com/sidhantiitian17/ChronoCase-/blob/ac33d78/docs/API.md). The demo bearer token is kept in memory, not in localStorage. Keep this passwordless demo loopback-only. Browser fixture mode remains usable without the API. Browser tests against an intercepted HTTP contract do not verify the real Fastify server or database.
+From the repository root, run `./scripts/setup.sh --bulk` for a fresh local stack. Open **http://127.0.0.1:3101** and select **Live API** before choosing a demo account. Select it again after a full reload. For manual setup, follow the [current API and account reference](../../docs/API.md); the API defaults to `http://127.0.0.1:4000`. Set `CHRONOCASE_API_ORIGIN` before both the local web build and startup if you change that port. The demo bearer token is kept in memory, not localStorage. Browser fixture mode remains usable without the API. The hosted judging demo uses shared synthetic records and disables calendar simulation writes; rehearse with a disposable local database instead. Browser checks against an intercepted HTTP contract do not verify Fastify or PostgreSQL.
 
 ## Demo and acceptance
 
@@ -22,8 +22,8 @@ For Journey E, sign in as the Lead demo account, open **Insights**, and use an e
 
 ## UI walkthrough
 
-- **Operations queue:** the Pearl & Juniper desktop theme pairs a frosted sage sidebar with opaque ivory ticket panes and editorial headings. The cutoff watch uses the loaded queue, not a global total. Use the booking-reference filter to find a specific case. Staff can open the calendar drawer to inspect regional closures or advance the frozen synthetic clock. Such changes can recalculate SLA and escalate demo tickets.
-- **Queue sync:** visible pages poll every 12 seconds. Loading more server pages pauses auto-refresh so rows don't jump; use Refresh to load a fresh first page. Event streaming is not required to run the current UI.
+- **Operations queue:** the Pearl & Juniper desktop theme pairs a frosted sage sidebar with opaque ivory ticket panes and editorial headings. The cutoff watch uses the loaded queue, not a global total. Use the booking-reference filter to find a specific case. Staff can inspect regional closures in the calendar drawer. On an explicitly enabled local simulation, staff can advance the frozen synthetic clock. Such changes can recalculate SLA and escalate demo tickets.
+- **Queue sync:** the first loaded page uses signed-in live events when available, and falls back to 12-second polling while visible. Loading more pages pauses polling so rows don't jump; Refresh loads a fresh first page.
 - **Branding:** optional build-time variables are `NEXT_PUBLIC_PRODUCT_NAME`, `NEXT_PUBLIC_PRODUCT_MARK`, `NEXT_PUBLIC_PRODUCT_TAGLINE`, `NEXT_PUBLIC_PRODUCT_LOGO` (same-origin asset path), `NEXT_PUBLIC_PRODUCT_ACCENT` and `NEXT_PUBLIC_PRODUCT_NAV` (six-digit hex). Signed-in users take the organization name and colors from the validated session. Only same-origin logo assets render. Role, organization and agency permissions still come from the API. Live region filters and queue labels are loaded from `GET /api/org/config`; the offline fixture has a separate scripted transfer.
 - **Accessibility:** visible keyboard focus, textual SLA labels alongside colors, semantic queue table headers, and a native modal dialog for regional settings.
 - **Keyboard entry:** Tab from page load to “Skip to content.” Queue tables have announced captions and SLA states are labeled in text. Up and Down move focus between ticket rows; Enter opens the focused ticket. Use Escape to close the calendar when it isn't applying a simulation change.

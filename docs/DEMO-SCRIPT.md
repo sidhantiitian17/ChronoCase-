@@ -2,7 +2,7 @@
 
 This is the script to read while recording. It follows journeys A to E from the OpsDesk brief and names the problem each step proves. The evidence behind each claim, and the fallback if a live journey is not ready, is in Dot's [frontend demo runbook](frontend-demo-runbook.md).
 
-All accounts are synthetic. Sign-in is passwordless: pick the account in **Demo account** and press **Connect to API**. Never use real customer data or real email in the recording.
+All accounts are synthetic. Sign-in is passwordless: select **Live API**, pick the account in **Demo account**, and press **Connect to API**. Repeat after any full page reload. Never use real customer data or real email in the recording.
 
 ## Before you record
 
@@ -48,7 +48,7 @@ D comes straight after A because it uses the ticket A creates.
 ### 0:20 · A · one booking, one history (Problem 1)
 
 **Do:**
-1. Choose **DXB**, press **Connect to API**.
+1. Select **Live API**, choose **DXB**, and press **Connect to API**.
 2. Under **Create ticket**, type booking reference `TBOH-774I9` (capital I in place of the 1, as an OCR'd PDF often gives it) and title `Refund still not received`. Leave Intent on **Suggest intent** and Priority on **NORMAL**. Press **Get intent hint**, then **Use suggested intent**, then **Create ticket**.
 3. Open the new ticket. Point at **Linked contacts**: #77417 and #77418.
 4. Point at **Intent** (family and sub-type, with how it was chosen) and at **Timeline**.
@@ -65,7 +65,7 @@ D comes straight after A because it uses the ticket A creates.
 1. Sign out, choose **TARIQ**, connect. In **Filter by booking reference** type `TBOH-77419`, press **Apply filters** and open the newest ticket (#77419, the one from step A).
 2. Point at the SLA line: **At risk · 180 min slack**.
 3. Press **Escalate**.
-4. Sign out, choose **PRIYA**, connect, press **Escalations** in the sidebar, open #77419 and press **Claim ticket**. Reload the page and connect as **PRIYA** again.
+4. Sign out, choose **PRIYA**, connect, press **Escalations** in the sidebar, open #77419 and press **Claim ticket**. Reload, select **Live API**, and connect as **PRIYA** again. Filter by `TBOH-77419` and reopen the ticket to verify the claim.
 
 **Say:** "The SLA is not a fixed timer. The last cancellation date is 13:00 UTC, five hours away. Finance needs two hours to process a refund, so the real slack is three hours, and the ticket is at risk now. Tariq escalates, Priya claims it, and after a reload the claim is still there because it lives in Postgres."
 
@@ -108,4 +108,5 @@ D comes straight after A because it uses the ticket A creates.
 - **A ticket number differs from this script:** the database was not reseeded after a rehearsal. Run `./scripts/setup.sh --bulk --reseed`.
 - **"Connect to API" fails:** check http://127.0.0.1:4000/api/health returns `{"ok":true}`; if not, rerun setup.
 - **Too many sign-in attempts:** the API allows 20 sign-ins a minute per account. Wait a minute.
+- **Local setup is unavailable:** the [hosted judging demo](https://chronocase-g14.vercel.app/) is a live synthetic fallback; select **Live API** there too. The shared seed may differ from the script, and public calendar clock/outage writes are disabled. Do not rehearse destructive steps on the shared demo.
 - **A live journey is broken:** follow the fallback in the [runbook](frontend-demo-runbook.md) and say on the recording which journey is shown from the fixture.
