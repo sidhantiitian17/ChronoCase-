@@ -153,8 +153,8 @@ flowchart LR
 | `apps/web` | Next.js screens for all four roles, and the Playwright journeys |
 | `docs/` | [Architecture](docs/ARCHITECTURE.md) · [API](docs/API.md) · [Data path](docs/DATA-PATH.md) · [Licences](docs/LICENSES.md) · [Product roadmap](docs/PRODUCT.md) · [Demo runbook](docs/frontend-demo-runbook.md) |
 
-The first prototype (Node 24 + SQLite) still runs from the repo root with `npm start`. It is kept as a fallback
-and described in [docs/LEGACY-SQLITE-DEMO.md](docs/LEGACY-SQLITE-DEMO.md).
+The first prototype (Node 24 + SQLite) was removed from `main` on 16 Dec 2026, once this build passed every
+journey. It stays in the git history.
 
 ---
 
@@ -187,8 +187,9 @@ priced a specific cloud, so that figure is for the reader's own hosting quote. Z
 | Tool | What it did |
 |---|---|
 | **Claude Code (Claude Opus)** | Architecture with the team. Backend API, shared contract, routing and SLA rules, the engines package (resolver, intent, themes, export, archive), tests, CI, secret scanning, the QA review and these docs. |
-| **Google Antigravity, Codex** | The first Node + SQLite prototype at the repo root (see its README). |
-| _Dot to fill in_ | Web app (`apps/web`), Playwright journeys, demo runbook |
+| **Google Antigravity, Codex** | The first Node + SQLite prototype (now only in git history). |
+| **ChatGPT (Dot)** | Frontend implementation (`apps/web`), browser and HTTP test authoring, and the demo runbook. |
+| **Playwright / Chromium** | Browser tests and screenshot capture. |
 
 Every AI-written change went through the same tests and secret scan as hand-written code. No
 benchmark or savings figure here is claimed without a measurement on the synthetic data.

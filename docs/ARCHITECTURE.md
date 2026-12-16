@@ -1,8 +1,8 @@
 # ChronoCase architecture (deck stack)
 
 Order of authority: the TBO OpsDesk problem statement first, then our selected G14 deck, then the
-reference design PDF only where the deck is silent. The original Node + SQLite demo at the repo root
-stays untouched on `main` as the runnable fallback while this build lands in tested slices.
+reference design PDF only where the deck is silent. The original Node + SQLite demo was removed from
+`main` once this build passed every journey; it remains in the git history.
 
 ## Layout
 
