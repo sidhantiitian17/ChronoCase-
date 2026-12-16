@@ -34,6 +34,12 @@ const runSweep = () => {
   sweeping = app.sweep().catch(err => app.log.error({ err }, 'SLA sweep failed')).finally(() => { sweeping = null; });
   return sweeping;
 };
+await runSweep();
+const timer = setInterval(runSweep, SWEEP_MS);
+timer.unref();
+
+await app.listen({ port: Number(env.PORT ?? 4000), host: env.HOST ?? '0.0.0.0' });
+app.log.info({ clockFrozenAt: env.CLOCK_NOW || null }, 'ChronoCase API ready');
 void getEmbedder({ prepare: async embedder => {
   const started = Date.now();
   try {
@@ -44,12 +50,6 @@ void getEmbedder({ prepare: async embedder => {
     throw err;
   }
 } }); // asynchronous; hash stays available through startup
-await runSweep();
-const timer = setInterval(runSweep, SWEEP_MS);
-timer.unref();
-
-await app.listen({ port: Number(env.PORT ?? 4000), host: env.HOST ?? '0.0.0.0' });
-app.log.info({ clockFrozenAt: env.CLOCK_NOW || null }, 'ChronoCase API ready');
 
 // Graceful shutdown: stop taking work, let in-flight requests and the current sweep finish, close the
 // live streams, disconnect from the database. A second signal or a 10 s stall exits at once.
