@@ -119,7 +119,13 @@ jobs:
         run: |
           psql "postgresql://postgres@127.0.0.1:5432/postgres" -c "CREATE DATABASE chronocase_stack_test"
           ./scripts/setup.sh --no-docker --bulk --no-start
-          (cd apps/web && npx playwright install --with-deps --only-shell chromium)
+          # Chromium libraries come from Ubuntu. Ignore runner image third-party repositories
+          # for this apt invocation only (packages.microsoft.com returned HTTP 403).
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          apt_config="$(mktemp "$RUNNER_TEMP/chronocase-apt.XXXXXX")"
+          printf '%s\n' 'Dir::Etc::sourcelist "/etc/apt/sources.list.d/ubuntu.sources";' 'Dir::Etc::sourceparts "-";' > "$apt_config"
+          (cd apps/web && sudo env APT_CONFIG="$apt_config" "$(command -v node)" ./node_modules/playwright/cli.js install-deps chromium)
+          (cd apps/web && npx playwright install --only-shell chromium)
 
       - name: Live journeys A–E in Chromium and over HTTP, plus a perf smoke run
         if: env.HAS_WEB == '1'
