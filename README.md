@@ -129,9 +129,10 @@ The organisers asked us to state these:
    and outages are synthetic. A frozen demo clock can be moved from a staff-only simulation panel,
    which works only when the API runs with `CHRONOCASE_SIM=1` (the demo setup sets it; production leaves it off).
 3. **Intent = rules first, then lightweight ML.** Weighted phrase rules decide clear cases, and the rest
-   go to the nearest labelled example by sentence embedding (FastEmbed `bge-small-en-v1.5`, on CPU). The
-   result says which method decided, and staff can override it. If the model can't be downloaded, a hashed
-   n-gram embedder takes over, and `/api/engines/health` says so.
+   go to the nearest labelled example by sentence embedding. The result says which method decided, and
+   staff can override it. The demo runs the hashed n-gram embedder (`CHRONOCASE_EMBEDDER=hash`, the Docker
+   default) so it works offline and gives the same answers every run. Unset it and the engine uses FastEmbed
+   `bge-small-en-v1.5` on CPU once the model has downloaded. `/api/engines/health` says which one is active.
 4. **One seeded organisation.** The demo seeds TBO.com with isolated agencies inside it. The data
    model and every API query are already scoped per organisation, but onboarding other companies
    (sign-up, SSO, billing) is roadmap, not built.
