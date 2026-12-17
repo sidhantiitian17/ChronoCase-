@@ -175,11 +175,18 @@ test('supplier portal: opens one thread, preserves recipients, replies when enab
   assert.equal(href, created[0].path);
   const guest = await page.context().browser().newPage({ timezoneId: 'UTC' });
   const origin = new URL(page.url()).origin;
-  await guest.goto(origin + href);
+  // The API decides whether replies are on (SUPPLIER_PORTAL_REPLIES in its own env file); read it from the thread.
+  const [opened] = await Promise.all([
+    guest.waitForResponse(r => r.request().method() === 'GET' && /\/api\/supplier\/threads\/[^/]+$/.test(new URL(r.url()).pathname)),
+    guest.goto(origin + href),
+  ]);
+  assert.equal(opened.status(), 200);
+  const repliesOn = (await opened.json()).canReply === true;
+  if (process.env.SUPPLIER_PORTAL_REPLIES) assert.equal(repliesOn, process.env.SUPPLIER_PORTAL_REPLIES === '1');
   const recipients = guest.getByRole('region', { name: 'Recipients', exact: true });
   for (const recipient of created) await recipients.getByText(recipient.role + ': ' + recipient.email, { exact: true }).waitFor();
   const send = guest.getByRole('button', { name: 'Send reply', exact: true });
-  if (process.env.SUPPLIER_PORTAL_REPLIES === '1') {
+  if (repliesOn) {
     const body = 'Synthetic supplier portal reply';
     await guest.getByLabel('Your reply', { exact: true }).fill(body);
     const [reply] = await Promise.all([
