@@ -18,13 +18,17 @@ const app = await buildApp({
   judgeDemo,
   simulation: !judgeDemo && env.CHRONOCASE_SIM === '1', // demo Simulation drawer writes; off in production
   webhooks: { allowPrivate: env.WEBHOOK_ALLOW_PRIVATE === '1' }, // http and private hosts, for local receivers only
+  // Supplier reply links: replies are off unless SUPPLIER_PORTAL_REPLIES=1 (keep them off on a shared public demo).
+  supplierLinks: { repliesEnabled: env.SUPPLIER_PORTAL_REPLIES === '1',
+    ttlHours: Math.min(720, Math.max(1, Number(env.SUPPLIER_LINK_TTL_HOURS ?? 168) || 168)) },
   loginLimit: { perIp: Number(env.LOGIN_LIMIT_PER_IP ?? 60), perEmail: Number(env.LOGIN_LIMIT_PER_EMAIL ?? 20), windowMs: 60_000 },
   // Structured JSON logs (pino) with the request id on every line. Tokens and the events ticket are never logged.
   logger: {
     level: env.LOG_LEVEL ?? 'info',
     redact: ['req.headers.authorization', 'req.headers.cookie'],
     serializers: {
-      req: req => ({ id: req.id, method: req.method, url: req.url.split('?')[0], ip: req.ip }),
+      // Supplier reply-link tokens are bearer secrets: keep them out of the logs.
+      req: req => ({ id: req.id, method: req.method, url: req.url.split('?')[0].replace(/(\/api\/supplier\/threads\/)[^/]+/, '$1[token]'), ip: req.ip }),
     },
   },
 });

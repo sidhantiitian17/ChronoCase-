@@ -297,3 +297,16 @@ body:has(.studio-workspace) {
   .studio-workspace .workspace-content{padding-left:12px;padding-right:12px}
   .studio-workspace .workspace-frame{min-height:calc(100dvh - 53px)}
 }
+
+.supplier-portal { max-width: 52rem; margin: 0 auto; padding: clamp(1rem, 5vw, 4rem); color: #172c2c; overflow-wrap: anywhere; }
+.supplier-portal header { margin-bottom: 1.5rem; }
+.supplier-portal h1 { margin: .45rem 0; font-size: clamp(1.9rem, 5vw, 3rem); }
+.supplier-kicker { color: #405c56; font-size: .8rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.supplier-card { margin: 1rem 0; padding: clamp(1rem, 4vw, 1.7rem); border: 1px solid #ccd8d1; border-radius: 1rem; background: #fff; }
+.supplier-card h2 { margin-top: 0; font-size: 1.15rem; }
+.supplier-messages { padding: 0; list-style: none; }
+.supplier-messages li { border-top: 1px solid #e0eae4; padding: .8rem 0; }
+.supplier-messages p { white-space: pre-wrap; }
+.supplier-messages time { font-size: .78rem; color: #48605b; }
+.supplier-card button, .conversation-intent button, .supplier-links button { cursor: pointer; }
+.conversation-intent, .supplier-links { flex-basis: 100%; margin-top: .75rem; }

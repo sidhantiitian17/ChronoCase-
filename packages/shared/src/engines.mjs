@@ -11,6 +11,7 @@ export const ENGINE_API = Object.freeze({
   linkPreview: { method: 'POST', path: '/api/link/preview' }, // LinkPreviewInput -> LinkResult (ticket:create; requester = own agency)
   ticketLinks: { method: 'GET', path: '/api/tickets/:id/links' }, // -> TicketLinks (staff)
   digest: { method: 'GET', path: '/api/tickets/:id/digest' }, // -> Digest (staff)
+  intentFromConversation: { method: 'GET', path: '/api/tickets/:id/intent-suggestion' }, // -> IntentSuggestion + { ticketId, current, changed, sources } (staff)
   themes: { method: 'GET', path: '/api/insights/themes' }, // ThemesQuery -> ThemesReport (report:read)
   exportTickets: { method: 'GET', path: '/api/export/tickets.csv' }, // ExportQuery -> text/csv stream, uncapped (export:read)
 });

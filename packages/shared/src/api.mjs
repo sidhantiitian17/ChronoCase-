@@ -17,6 +17,9 @@ export const API = Object.freeze({
   comment: { method: 'POST', path: '/api/tickets/:id/comments' }, // CommentInput -> TicketDetail
   openEnvelope: { method: 'POST', path: '/api/tickets/:id/envelopes' }, // OpenEnvelopeInput -> TicketDetail
   envelopeMessage: { method: 'POST', path: '/api/envelopes/:id/messages' }, // EnvelopeMessageInput -> TicketDetail
+  supplierLinks: { method: 'POST', path: '/api/envelopes/:id/supplier-links' }, // -> SupplierLinks (envelope:write; SUPPLIER threads only)
+  supplierThread: { method: 'GET', path: '/api/supplier/threads/:token' }, // -> SupplierThread (no session: the token is the key; bad or expired -> 404)
+  supplierReply: { method: 'POST', path: '/api/supplier/threads/:token/messages' }, // SupplierReplyInput -> SupplierThread (201; 403 when replies are off)
   simState: { method: 'GET', path: '/api/sim' }, // -> SimState (staff)
   simClock: { method: 'POST', path: '/api/sim/clock' }, // SimClockInput -> SimState (runs the SLA sweep)
   simOutage: { method: 'POST', path: '/api/sim/outages' }, // SimOutageInput -> SimState (runs the SLA sweep)

@@ -3,10 +3,20 @@ import { API, ErrorBody, LoginInput, LoginOutput, CreateTicketInput, TicketList,
 import * as Shared from '@chronocase/shared';
 import { ApplyMacroInput, Macro, MacroInput, MacroList, MacroSuggestions, MacroUpdate,
   CsatInput, CsatInsights, Webhook, WebhookCreated, WebhookDeliveries, WebhookDelivery,
-  WebhookInput, WebhookList, WebhookUpdate } from '@chronocase/shared';
+  WebhookInput, WebhookList, WebhookUpdate, SupplierLinks, SupplierThread, SupplierReplyInput } from '@chronocase/shared';
 
 // Keep pagination fields when talking to newer servers, without requiring them on the fallback API.
 const TicketPage = TicketList.extend({ nextOffset: TicketList.shape.total.nonnegative().nullable().optional() });
+
+const ConversationIntent = { safeParse(value) {
+  const parsed = IntentSuggestion.safeParse(value);
+  return parsed.success && typeof value?.changed === 'boolean'
+    ? { success: true, data: { ...parsed.data, changed: value.changed } }
+    : { success: false };
+} };
+export const supplierTokenPath = token =>
+  typeof token === 'string' && token.length <= 512 && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)
+    ? '/supplier/' + token : null;
 
 export class ApiError extends Error {
   constructor(message, status, code, requestId = null) {
@@ -32,8 +42,10 @@ export function describeApiError(error, fallback) {
 }
 
 export function apiClient({ token, transport = fetch } = {}) {
-  async function request(route, output, { id, envelopeId, params, query, body } = {}) {
-    const path = params ? route.path.replace(/:([a-zA-Z]+)/g, (_, key) => {
+  async function request(route, output, { id, envelopeId, supplierToken, params, query, body } = {}) {
+    const supplierRoute = route === API.supplierThread || route === API.supplierReply;
+    if (supplierRoute && !supplierTokenPath(supplierToken)) throw new ApiError('This link is not valid or has expired.', 404, 'NOT_FOUND');
+    const path = supplierRoute ? route.path.replace(':token', () => encodeURIComponent(supplierToken)) : params ? route.path.replace(/:([a-zA-Z]+)/g, (_, key) => {
       const value = params[key];
       if (!['string', 'number'].includes(typeof value) || !/^[A-Za-z0-9_-]{1,100}$/.test(String(value))) throw new TypeError('Invalid record ID.');
       return encodeURIComponent(value);
@@ -52,7 +64,7 @@ export function apiClient({ token, transport = fetch } = {}) {
       redirect: 'error',
       headers: {
         Accept: 'application/json',
-        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+        ...(token && !supplierRoute ? { Authorization: 'Bearer ' + token } : {}),
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -120,6 +132,10 @@ export function apiClient({ token, transport = fetch } = {}) {
     exportCsv,
     health: () => request(ENGINE_API.engineHealth, EngineHealth),
     themes: (query = {}) => request(ENGINE_API.themes, ThemesReport, { query: ThemesQuery.parse(query) }),
+    intentFromConversation: id => request(ENGINE_API.intentFromConversation, ConversationIntent, { id }),
+    supplierLinks: envelopeId => request(API.supplierLinks, SupplierLinks, { params: { id: envelopeId } }),
+    supplierThread: supplierToken => request(API.supplierThread, SupplierThread, { supplierToken }),
+    supplierReply: (supplierToken, body) => request(API.supplierReply, SupplierThread, { supplierToken, body: SupplierReplyInput.parse(body) }),
     suggestIntent: body => request(ENGINE_API.suggestIntent, IntentSuggestion, { body: SuggestIntentInput.parse(body) }),
     digest: id => request(ENGINE_API.digest, Digest, { id }),
     login: email => request(API.login, LoginOutput, { body: LoginInput.parse({ email }) }),

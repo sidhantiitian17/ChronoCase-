@@ -8,6 +8,7 @@ import Insights from './insights.jsx';
 import WebhookSettings from './webhook-settings.jsx';
 import { TicketMacros, TicketSatisfaction, SatisfactionInsights, ManageMacros } from './ticket-extras.jsx';
 import Brand from './brand.jsx';
+import { ConversationIntent, SupplierLinksPanel } from './conversation-tools.jsx';
 import CalendarDrawer from './calendar-drawer.jsx';
 import WorkspaceSidebar from './workspace-sidebar.jsx';
 import { copy, brandingFor, brandingVariables } from './branding.mjs';
@@ -598,6 +599,8 @@ export default function LiveWorkbench({ onFixture }) {
             {detail.envelopes.map(e => <section key={e.id} className="envelope"><h4>{e.subject}</h4><p>{display(e.kind)}</p>
               <ul>{e.participants.map(p => <li key={p.role + p.email}>{p.role}: {p.email}{p.pinned ? ' (pinned)' : ''}</li>)}</ul>
               <ul>{e.messages.map(m => <li key={m.id}>{m.body}<small>Recipients: {m.deliveredTo.join(', ')}</small></li>)}</ul>
+              {e.kind === 'SUPPLIER' && can(role,'envelope:write') && process.env.NEXT_PUBLIC_CHRONOCASE_JUDGE_DEMO !== '1' &&
+                <SupplierLinksPanel load={() => extensionApi.supplierLinks(e.id)}/>}
               {can(role,'envelope:write') && <form className="live-form" onSubmit={event =>
                 submitDetail(event, (api, fields) => api.replyEnvelope(e.id, { body: fields.get('body').trim() }))}>
                 <label>Reply in {display(e.kind).toLowerCase()} thread<textarea name="body" required maxLength={5000}/></label>
@@ -646,6 +649,13 @@ export default function LiveWorkbench({ onFixture }) {
             <h3>Intent</h3><label>Override intent <select value={targetIntent} onChange={e => setTargetIntent(e.target.value)} disabled={busy}>
               {INTENTS.map(intent => <option key={intent}>{intent}</option>)}
             </select></label><button disabled={busy || !targetIntent || targetIntent === detail.intent.code} onClick={() => perform('intent')}>Save intent</button>
+            <ConversationIntent key={detail.id} currentIntent={detail.intent.code} load={() => extensionApi.intentFromConversation(detail.id)}
+              apply={intent => extensionApi.setIntent(detail.id, intent)}
+              onApplied={ticket => {
+                commitTicketExtra(ticket);
+                if (selected.current === ticket.id) setTargetIntent(ticket.intent.code);
+                refresh(session).catch(error => setNotice(describeApiError(error, 'Could not refresh the queue.')));
+              }}/>
           </section>}
 
         </> : detailState?.loading ? <p role="status" className="notice">Loading ticket details…</p>

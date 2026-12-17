@@ -12,7 +12,7 @@ test('judge mode leaves ticket macros and CSAT available but disables admin and 
   const prisma = new PrismaClient();
   await seed(prisma);
   const app = await buildApp({ prisma, clock: makeClock(FIXTURE.now), jwtSecret: randomBytes(32).toString('hex'),
-    judgeDemo: true, simulation: true });
+    judgeDemo: true, simulation: true, supplierLinks: { repliesEnabled: true } });
   async function login(email) {
     const r = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email } });
     assert.equal(r.statusCode, 200);
@@ -32,6 +32,15 @@ test('judge mode leaves ticket macros and CSAT available but disables admin and 
     }
     const sim = await app.inject({ url: '/api/sim', headers: lead });
     assert.deepEqual(sim.json().controls, { enabled: false, reset: false });
+    const supplier = (await app.inject({ url: '/api/tickets/90213', headers: agent })).json().envelopes.find(e => e.kind === 'SUPPLIER');
+    assert.ok(supplier);
+    const links = await app.inject({ method: 'POST', url: '/api/envelopes/' + supplier.id + '/supplier-links', headers: agent });
+    assert.equal(links.statusCode, 200);
+    const url = '/api/supplier/threads/' + links.json().links[0].token;
+    const thread = await app.inject({ url });
+    assert.equal(thread.statusCode, 200);
+    assert.equal(thread.json().canReply, false);
+    assert.equal((await app.inject({ method: 'POST', url: url + '/messages', payload: { body: 'Read-only fixture' } })).statusCode, 403);
     const macros = await app.inject({ url: '/api/tickets/90213/macros', headers: agent });
     assert.equal(macros.statusCode, 200);
     const macro = macros.json().items[0];

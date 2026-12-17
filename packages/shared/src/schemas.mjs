@@ -277,3 +277,22 @@ export const WebhookPayload = z.object({
   ticket: z.object({ id: z.number().int(), status: z.enum(STATUSES), queue: z.string(), priority: z.enum(PRIORITIES), slaState: z.enum(SLA_STATES),
     intent: z.string(), agency: z.string(), bookingRef: z.string(), version: z.number().int(), reason: z.string() }).nullable(),
 });
+
+// ---- Supplier reply links (stretch: supplier portal thread UX) ----------------------------------
+// Staff issue one signed, expiring link per pinned supplier recipient of a SUPPLIER side conversation.
+// The link opens that one thread with no session; a wrong or expired token is a plain 404.
+export const SupplierLink = z.object({ email, role: z.enum(PARTICIPANT_ROLES), token: z.string(), path: z.string() });
+export const SupplierLinks = z.object({ envelopeId: z.string(), expiresAt: z.string(), links: z.array(SupplierLink) });
+export const SupplierThreadMessage = z.object({ id: z.string(), from: z.string(), body: z.string(), at: z.string(),
+  deliveredTo: z.array(z.string()), fromYou: z.boolean() });
+export const SupplierThread = z.object({
+  subject: z.string(),
+  bookingRef: z.string(),
+  you: z.object({ email, role: z.enum(PARTICIPANT_ROLES) }),
+  replyTo: z.string(), // the thread's routing address: what the supplier's reply is delivered to
+  recipients: z.array(z.object({ email, role: z.enum(PARTICIPANT_ROLES) })), // pinned TO/CC, unchanged by transfer
+  messages: z.array(SupplierThreadMessage),
+  expiresAt: z.string(),
+  canReply: z.boolean(), // false when replies are turned off on this deployment or the ticket is closed
+});
+export const SupplierReplyInput = z.object({ body: z.string().trim().min(1).max(5000) });

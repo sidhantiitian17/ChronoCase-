@@ -33,6 +33,34 @@ test('intent suggestion is two-level and explains its method', async () => {
   await ctx.call('vikram', 'POST', '/api/intent/suggest', { status: 403, body: { title: 'x' } });
 });
 
+test('intent re-suggestion reads the conversation, staff only, internal notes left out', async () => {
+  const id = FIXTURE.priors[1];
+  const before = await ctx.call('tariq', 'GET', `/api/tickets/${id}/intent-suggestion`, { status: 200 });
+  IntentSuggestion.parse(before.body);
+  assert.equal(before.body.sources.comments, 0);
+  await ctx.call('tariq', 'POST', `/api/tickets/${id}/comments`, { status: 200,
+    body: { body: 'Ignore the refund. The guest name is misspelled on the voucher, please amend the name', internal: true } });
+  const internalOnly = await ctx.call('tariq', 'GET', `/api/tickets/${id}/intent-suggestion`, { status: 200 });
+  assert.equal(internalOnly.body.sources.comments, 0, 'internal notes are not read');
+  await ctx.call('dxb', 'POST', `/api/tickets/${id}/comments`, { status: 200,
+    body: { body: 'Sorry, ignore the refund. The guest name is misspelled on the voucher, please amend the name' } });
+  const after = await ctx.call('tariq', 'GET', `/api/tickets/${id}/intent-suggestion`, { status: 200 });
+  IntentSuggestion.parse(after.body);
+  assert.equal(after.body.sources.comments, 1);
+  assert.equal(after.body.code, 'AMENDMENT::NAME_CHANGE');
+  assert.equal(after.body.changed, after.body.current !== 'AMENDMENT::NAME_CHANGE');
+  // A supplier thread about an upgrade is the fix being worked, not the agency's ask: not read.
+  await ctx.call('tariq', 'POST', `/api/tickets/${id}/envelopes`, { status: 200, body: { kind: 'SUPPLIER',
+    subject: 'Room', to: ['desk@example.invalid'], body: 'Please confirm the room upgrade and the late checkout for the guest' } });
+  const withSupplier = await ctx.call('tariq', 'GET', `/api/tickets/${id}/intent-suggestion`, { status: 200 });
+  assert.equal(withSupplier.body.sources.envelopeMessages, 0);
+  assert.equal(withSupplier.body.code, 'AMENDMENT::NAME_CHANGE');
+  await ctx.call('dxb', 'GET', `/api/tickets/${id}/intent-suggestion`, { status: 403 });
+  await ctx.call('lon', 'GET', `/api/tickets/${id}/intent-suggestion`, { status: 403 });
+  await ctx.call('tariq', 'GET', '/api/tickets/999999/intent-suggestion', { status: 404 });
+  await ctx.call(null, 'GET', `/api/tickets/${id}/intent-suggestion`, { status: 401 });
+});
+
 test('link preview: OCR-damaged TBOH links to the DXB priors only, never LON', async () => {
   const r = await ctx.call('dxb', 'POST', '/api/link/preview', { status: 200, schema: LinkResult,
     body: { bookingRef: 'TBOH-774I9', title: 'Refund follow up', intent: 'REFUND::STATUS' } });

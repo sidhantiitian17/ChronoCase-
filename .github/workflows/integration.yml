@@ -1,12 +1,12 @@
 name: ChronoCase full-stack integration
 
-# Runs the whole app together on every push to a work branch: the latest API and engines
-# (claude/backend, or the pushed claude/* branch) with the latest web app (dot/frontend, or the
-# pushed dot/* branch), on a throwaway Postgres 16, using the same one-command setup as the README.
+# Runs the whole app together on every push to main or a work branch, on a throwaway Postgres 16,
+# using the same one-command setup as the README. main and claude/* test their own tree, web included;
+# a pushed dot/* branch is tested with the latest claude/backend API and engines.
 
 on:
   push:
-    branches: ['claude/**', 'dot/**']
+    branches: ['main', 'claude/**', 'dot/**']
   workflow_dispatch:
 
 permissions:
@@ -72,8 +72,10 @@ jobs:
               git checkout --quiet "$GITHUB_SHA" -- apps/web
               echo "API: claude/backend@$(git rev-parse --short origin/claude/backend)  web: $PUSHED_REF@${GITHUB_SHA::7}" ;;
             *)
-              # API and engines from the pushed branch, web from the latest dot/frontend when it exists.
-              if git rev-parse --verify --quiet origin/dot/frontend >/dev/null; then
+              # The pushed tree as it is when it has the web app (main does); otherwise the latest dot/frontend.
+              if [ -f apps/web/package.json ]; then
+                echo "API and web: $PUSHED_REF@${GITHUB_SHA::7}"
+              elif git rev-parse --verify --quiet origin/dot/frontend >/dev/null; then
                 git checkout --quiet origin/dot/frontend -- apps/web
                 echo "API: $PUSHED_REF@${GITHUB_SHA::7}  web: dot/frontend@$(git rev-parse --short origin/dot/frontend)"
               else
