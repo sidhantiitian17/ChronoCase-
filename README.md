@@ -141,34 +141,7 @@ The organisers asked us to state these:
 
 ## Architecture
 
-```mermaid
-flowchart LR
-  subgraph Clients
-    A[Agency requester]
-    S[Agent / Escalation Manager / Lead]
-  end
-  A & S --> W[Next.js 16 web<br/>apps/web]
-  W -- "/api/* proxy, bearer token in memory" --> API
-
-  subgraph API[Fastify 5 API · apps/api]
-    AUTH[JWT auth + role permissions]
-    T[Tickets, timeline, comments]
-    R[Routing<br/>GoRules ZEN table]
-    SLA[SLA slack + sweep<br/>auto-escalate]
-    ENV[Side conversations<br/>pinned recipients]
-    subgraph ENG[packages/engines]
-      RES[Booking resolver<br/>OCR clean + similarity]
-      INT[Two-level intent<br/>rules + embeddings]
-      TH[c-TF-IDF themes<br/>trend, digest]
-      EX[Streamed CSV export]
-    end
-  end
-  API --> PG[(PostgreSQL 16<br/>Prisma)]
-  EX -- "COPY TO STDOUT" --> PG
-  RES & INT & TH --> FE[FastEmbed bge-small<br/>local CPU · fallback n-gram]
-  PG -- "archive job: closed > 90 days" --> PQ[(DuckDB → ZSTD Parquet<br/>archive + manifest)]
-  SH[packages/shared<br/>zod contract] -.-> W & API
-```
+![ChronoCase architecture: the Next.js web app calls a Fastify API backed by PostgreSQL, with local processing for booking resolution, intent and insights.](docs/img/architecture-overview.svg)
 
 | Path | What it is |
 |---|---|
